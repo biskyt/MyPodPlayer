@@ -1,0 +1,199 @@
+package com.biskyt.mypodplayer.lab
+
+import android.content.Context
+import android.os.Build
+import android.system.Os
+import com.biskyt.mypodplayer.core.ads.Compare
+import com.biskyt.mypodplayer.core.ads.Cue
+import com.biskyt.mypodplayer.core.ads.Mp3Frames
+import com.biskyt.mypodplayer.core.ads.Segment
+import com.biskyt.mypodplayer.core.ads.ShortList
+import com.biskyt.mypodplayer.core.ads.SponsorFinder
+import com.biskyt.mypodplayer.core.whisper.CtcModel
+import com.biskyt.mypodplayer.core.whisper.LogMel
+import com.biskyt.mypodplayer.core.whisper.OrtWhisperModel
+import com.biskyt.mypodplayer.core.whisper.QnnWhisperModel
+import com.biskyt.mypodplayer.core.whisper.Whisper
+import com.biskyt.mypodplayer.core.whisper.WhisperModel
+import com.biskyt.mypodplayer.core.whisper.WhisperText
+import java.io.File
+import java.time.LocalDateTime
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+
+/**
+ * The lab: one run of every test on one fixed episode (The Gadget Show Podcast, from its public feed), with what each
+ * method cost. The reference adverts come from two downloads: Acast puts adverts into a download with an app's user
+ * agent, and none into one with OkHttp's own (MyPodPlayer's tests of 2026-12-12).
+ */
+class Lab(private val context: Context, private val log: (String) -> Unit) {
+    private val report = StringBuilder()
+    private val measure = Measure(context)
+    private val http = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()
+    private val downloads = Downloads(File(context.filesDir, "models"), http, ::line)
+    private val summary = mutableListOf<String>()
+
+    private fun line(text: String) {
+        report.append(text).append('\n')
+        log(text)
+    }
+
+    fun run(): File {
+        line("Speech lab, ${LocalDateTime.now()}")
+        line("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, chip ${chip()}")
+        if (measure.charging()) line("The phone charges: the battery figures are not useful. Unplug it for them.")
+        try {
+            all()
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            line("The run stopped: ${e.javaClass.simpleName}: ${e.message}")
+        }
+        line("")
+        line("== Summary")
+        summary.forEach(::line)
+        return File(context.filesDir, "reports/speech-lab.txt").apply {
+            parentFile?.mkdirs()
+            writeText(report.toString())
+        }
+    }
+
+    private fun all() {
+        for (model in Model.entries) {
+            if (downloads.ready(model)) continue
+            runCatching { downloads.fetch(model) }.onFailure { line("The download of ${model.label} failed: ${it.message}") }
+        }
+        val withAds = File(context.cacheDir, "with-adverts.mp3")
+        val withoutAds = File(context.cacheDir, "without-adverts.mp3")
+        if (withAds.length() < CLIP_BYTES) downloads.download(AUDIO, withAds, bytes = CLIP_BYTES)
+        if (withoutAds.length() < CLIP_BYTES) downloads.download(AUDIO, withoutAds, agent = "okhttp/4.12.0", bytes = CLIP_BYTES)
+
+        section("Reference: two downloads compared (MP3 frames)")
+        val (truth, compareCost) = measure.run {
+            Compare.mp3(Mp3Frames.read(withAds.readBytes()), Mp3Frames.read(withoutAds.readBytes()), secondFromStart = true, secondToEnd = false)
+        }
+        truth.forEach { line("Advert ${time(it.startMs)} to ${time(it.endMs)}") }
+        line("Cost: $compareCost")
+        summary += "Compare (reference): ${truth.size} adverts, ${truth.sumOf { it.lengthMs } / 1000} s · $compareCost"
+
+        section("Audio decode to 16 kHz")
+        val (pcm, decodeCost) = measure.run {
+            val shorts = ShortList()
+            AudioDecoder.decode(withAds, 0, CLIP_MS, LogMel.RATE, shorts::add)
+            shorts.toArray().let { s -> FloatArray(s.size) { s[it] / 32768f } }
+        }
+        val audioMs = pcm.size * 1000L / LogMel.RATE
+        line("${audioMs / 1000} s of audio. Cost: $decodeCost")
+        summary += "Decode ${audioMs / 1000} s of audio: $decodeCost"
+
+        section("Sound analysis (no words: silences, loudness, brightness)")
+        val (sound, soundCost) = measure.run { SoundAnalysis.find(pcm) }
+        sound.forEach { line("Advert? ${time(it.startMs)} to ${time(it.endMs)}") }
+        line("Score: ${SoundAnalysis.score(sound, truth)}. Cost: $soundCost")
+        summary += "Sound analysis: ${SoundAnalysis.score(sound, truth)} · $soundCost"
+
+        val setup = npuCheck()
+        var baseWords: Set<String>? = null
+        for (model in Model.entries.filter { downloads.ready(it) }) {
+            section(model.label)
+            try {
+                val (cues, cost) = measure.run { transcribe(model, pcm, setup) }
+                val words = words(cues)
+                if (model == Model.WHISPER_BASE_EN) baseWords = words
+                val sponsors = SponsorFinder.find(cues)
+                sponsors.forEach { line("Sponsor or advert words ${time(it.startMs)} to ${time(it.endMs)}") }
+                val agree = baseWords?.takeIf { model != Model.WHISPER_BASE_EN }?.let { b -> "${100 * (words intersect b).size / b.size.coerceAtLeast(1)}% of base.en's words" }
+                line("Words: ${cues.joinToString(" ") { it.text }.take(WORDS_SHOWN)}")
+                val speed = "%.1fx real time".format(audioMs.toDouble() / cost.wallMs)
+                line("Cost: $cost ($speed)")
+                summary += "${model.label}: $speed · ${SoundAnalysis.score(sponsors, truth)}" + (agree?.let { " · $it" } ?: "") + " · $cost"
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                line("Failed: ${e.javaClass.simpleName}: ${e.message}")
+                npuLines().forEach { line("System log: $it") }
+                summary += "${model.label}: failed (${e.message?.take(REASON)})"
+            }
+        }
+    }
+
+    /** The ways to set QNN up: each opens Qualcomm's Whisper-Tiny. Gives the first that opens the NPU, else the first. */
+    private fun npuCheck(): Setup {
+        section("NPU check")
+        if (!downloads.ready(Model.QUALCOMM_TINY)) return Setup.ONNX_RUNTIME_PATH
+        val works = Setup.entries.filter { setup ->
+            val dir = downloads.dir(Model.QUALCOMM_TINY)
+            runCatching { QnnWhisperModel(File(dir, "encoder.onnx"), File(dir, "decoder.onnx"), prepare(setup)).close() }
+                .onFailure {
+                    line("${setup.label}: does not open the NPU: ${it.message}")
+                    npuLines().forEach { l -> line("System log: $l") }
+                }
+                .onSuccess { line("${setup.label}: opens the NPU") }
+                .isSuccess
+        }
+        summary += "NPU check: " + if (works.isEmpty()) "no way opened the NPU" else works.joinToString { it.label } + " opened it"
+        return works.firstOrNull() ?: Setup.ONNX_RUNTIME_PATH
+    }
+
+    private fun transcribe(model: Model, pcm: FloatArray, setup: Setup): List<Cue> {
+        val dir = downloads.dir(model)
+        val vocab = File(dir, "vocab.json").readText()
+        if (model == Model.WAV2VEC2) return CtcModel(File(dir, "model_int8.onnx"), vocab).use { it.transcribe(pcm, 0) }
+        val qnn = prepare(setup)
+        val whisper: WhisperModel = when (model) {
+            Model.QUALCOMM_BASE, Model.QUALCOMM_TINY -> QnnWhisperModel(File(dir, "encoder.onnx"), File(dir, "decoder.onnx"), qnn)
+            else -> OrtWhisperModel(
+                File(dir, "encoder_model.onnx"),
+                File(dir, "decoder_model_merged_int8.onnx"),
+                useNpu = true,
+                cacheDir = File(context.cacheDir, "compiled").apply { mkdirs() },
+                qnnOptions = qnn,
+            ).also { m -> line("Encoder on the ${m.engine}" + (m.npuError?.let { ": $it" } ?: "")) }
+        }
+        return whisper.use { Whisper(it, WhisperText.parse(vocab, it.tokens)).transcribe(pcm, 0) }
+    }
+
+    /** The three ways to set QNN up (as in MyPodPlayer build 10). */
+    enum class Setup(val label: String) {
+        ONNX_RUNTIME_PATH("A: ONNX Runtime's own library path"),
+        FULL_PATH("B: QNN's library by its full path"),
+        APP_PATH("C: the app's own ADSP_LIBRARY_PATH"),
+    }
+
+    private fun prepare(setup: Setup): Map<String, String> {
+        val libraries = context.applicationInfo.nativeLibraryDir
+        if (setup == Setup.APP_PATH) {
+            Os.setenv("ADSP_LIBRARY_PATH", "$libraries;/odm/lib/rfsa/adsp;/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/system/lib/rfsa/adsp;/dsp", true)
+        } else {
+            Os.unsetenv("ADSP_LIBRARY_PATH")
+        }
+        return if (setup == Setup.FULL_PATH) mapOf("backend_path" to "$libraries/libQnnHtp.so") else emptyMap()
+    }
+
+    /** The app's own system log lines about QNN and the NPU, and every warning or error. */
+    private fun npuLines(): List<String> = runCatching {
+        ProcessBuilder("logcat", "-d", "-t", "400", "-v", "brief", "--pid=${android.os.Process.myPid()}").redirectErrorStream(true).start()
+            .inputStream.bufferedReader().use { it.readLines() }
+    }.getOrDefault(emptyList())
+        .filter { l -> listOf("qnn", "htp", "rpc", "dsp").any { l.contains(it, true) } || l.startsWith("E/") || l.startsWith("W/onnx") }
+        .takeLast(SYSTEM_LINES)
+        .also { Runtime.getRuntime().exec(arrayOf("logcat", "-c")) }
+
+    private fun words(cues: List<Cue>) = cues.flatMap { c -> c.text.lowercase().split(Regex("[^a-z']+")).filter { it.length > 2 } }.toSet()
+
+    private fun section(title: String) {
+        line("")
+        line("== $title")
+    }
+
+    private fun time(ms: Long) = "%d:%02d".format(ms / 60_000, ms / 1000 % 60)
+
+    private fun chip() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else Build.HARDWARE
+
+    private companion object {
+        const val AUDIO = "https://sphinx.acast.com/p/open/s/65f88431cb784e0016bfade9/e/69b2f5ec6250eadca2d708c8/media.mp3"
+
+        /** About 8 minutes: the adverts at the start of the episode and some of the show. */
+        const val CLIP_BYTES = 12L shl 20
+        const val CLIP_MS = 8 * 60_000L
+        const val WORDS_SHOWN = 400
+        const val REASON = 120
+        const val SYSTEM_LINES = 40
+    }
+}
