@@ -78,8 +78,8 @@ class FoldScreensTest {
         compose.setContent { AppRoot(app.container, PlayerConnection(app)) }
         compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Phil Ellis")).fetchSemanticsNodes().isNotEmpty() }
         shoot("folded-up-next")
-        compose.onNodeWithText("Downloads").performClick()
-        shoot("folded-downloads")
+        compose.onNodeWithText("Downloading", substring = true).performClick()
+        shoot("folded-up-next-downloading")
     }
 
     @Test

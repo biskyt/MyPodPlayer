@@ -127,6 +127,8 @@ class FeedRepository(
         queue.removeShow(showId)
         queueFirst(show, db.episodes().forShow(showId))
         if (notify) onQueued(setOf(showId))
+        // The show's downloads go back in, in the new order: each download is in the queue.
+        queue.addDownloads(listOf(showId))
     }
 
     /**

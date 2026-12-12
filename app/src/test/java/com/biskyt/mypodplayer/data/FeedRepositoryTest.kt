@@ -42,15 +42,18 @@ class FeedRepositoryTest {
     private fun queueTitles() = runBlocking { container.queue.ids().map { container.db.episodes().get(it)!!.title } }
 
     @Test
-    fun subscribingQueuesOnlyTheNewestEpisode() = runBlocking {
+    fun subscribingQueuesTheEpisodesThatDownload() = runBlocking {
+        // Three downloads by default: each goes into the queue as it starts, newest first.
         feeds["a"] = rss("A", 5, now - DAY)
         val id = container.feeds.subscribe(url("a"))
         assertEquals(5, container.db.episodes().forShow(id).size)
-        assertEquals(listOf("A 5"), queueTitles())
+        assertEquals(listOf("A 5", "A 4", "A 3"), queueTitles())
     }
 
     @Test
     fun newEpisodesGoInTurns() = runBlocking {
+        // No downloads, so that only the new episodes go in.
+        container.settings.update { it.copy(showDefaults = it.showDefaults.copy(autoDownload = false)) }
         // The feed helper dates episodes a day apart back from the newest: A 1 stays at now - 3 days below.
         feeds["a"] = rss("A", 1, now - 3 * DAY)
         feeds["b"] = rss("B", 1, now - DAY)
@@ -110,6 +113,8 @@ class OldestFirstTest {
 
     @Test
     fun catchingUpPlaysTheOldestUnplayedEpisodeAndThenTheNext() = runBlocking {
+        // No downloads, so that only the catch-up rule fills the queue.
+        container.settings.update { it.copy(showDefaults = it.showDefaults.copy(autoDownload = false)) }
         feed = rss("Old", 4, now - DAY)
         val show = container.feeds.subscribe(server.url("/old").toString())
         assertEquals(listOf("Old 4"), queueTitles())

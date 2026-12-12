@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Settings
@@ -58,6 +57,7 @@ import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeEntity
 import com.biskyt.mypodplayer.data.EpisodeRow
+import com.biskyt.mypodplayer.data.IN_QUEUE
 import com.biskyt.mypodplayer.player.PlaybackEvents
 import com.biskyt.mypodplayer.player.PlayerConnection
 import com.biskyt.mypodplayer.ui.theme.PodTheme
@@ -67,7 +67,6 @@ enum class Tab(val label: String, val icon: ImageVector) {
     QUEUE("Up next", Icons.AutoMirrored.Rounded.QueueMusic),
     LIBRARY("Podcasts", Icons.Rounded.GridView),
     DISCOVER("Discover", Icons.Rounded.Explore),
-    DOWNLOADS("Downloads", Icons.Rounded.Download),
     SETTINGS("Settings", Icons.Rounded.Settings),
 }
 
@@ -202,16 +201,15 @@ private fun TabContent(
         tab == Tab.QUEUE -> QueueScreen(container, connection, actions)
         tab == Tab.LIBRARY -> LibraryScreen(container, onShow = onShow, onAdd = { onTab(Tab.DISCOVER) })
         tab == Tab.DISCOVER -> DiscoverScreen(container)
-        tab == Tab.DOWNLOADS -> DownloadsScreen(container, connection, actions)
         else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = READABLE_DP.dp)) { SettingsScreen(container) }
         }
     }
 }
 
-/** In two panes, Up next and Downloads have the full player beside them, once something plays. */
+/** In two panes, Up next has the full player beside it, once something plays. */
 private fun playerBeside(twoPanes: Boolean, tab: Tab, showId: Long?, playingId: Long?) =
-    twoPanes && (tab == Tab.QUEUE || tab == Tab.DOWNLOADS) && showId == null && playingId != null
+    twoPanes && tab == Tab.QUEUE && showId == null && playingId != null
 
 /** A message in an empty pane. */
 @Composable
@@ -289,7 +287,15 @@ private fun rememberEpisodeActions(
                 add(withEpisode("Play next") { container.queue.playNext(it) })
                 add(withEpisode("Add to the rotation") { container.queue.addByRule(it) })
                 add(withEpisode("Add to the end") { container.queue.playLast(it) })
-                add(EpisodeAction("Remove from the queue") { scope.launch { container.queue.remove(row.id) } })
+                // The episode that plays now is not in the queue.
+                if (row.id != connection.playingId.value) {
+                    val downloaded = row.download in IN_QUEUE
+                    add(
+                        EpisodeAction(if (downloaded) "Remove from the queue and delete" else "Remove from the queue") {
+                            scope.launch { container.removeFromQueue(row.id) }
+                        },
+                    )
+                }
                 row.failureReason?.let { why ->
                     add(EpisodeAction("Why the download failed") { message(why) })
                 }

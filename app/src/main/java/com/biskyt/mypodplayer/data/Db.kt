@@ -5,6 +5,7 @@ import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.DeleteColumn
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -46,8 +47,6 @@ data class ShowEntity(
     val checkError: String? = null,
     val queueMode: QueueMode = QueueMode.ROTATION,
     val queuePosition: Int = 3,
-    val maxInQueue: Int = 0,
-    val replaceOlder: Boolean = false,
     @ColumnInfo(defaultValue = "NEWEST_FIRST") val playOrder: PlayOrder = PlayOrder.NEWEST_FIRST,
     val autoDownload: Boolean = true,
     /** The unplayed episodes to keep downloaded (`CatchUp.ready`), from 1. */
@@ -58,7 +57,7 @@ data class ShowEntity(
     /** Playback speed for this show; null uses the app's speed. */
     val speed: Float? = null,
 ) {
-    val rule get() = ShowRule(queueMode, queuePosition, maxInQueue, replaceOlder)
+    val rule get() = ShowRule(queueMode, queuePosition)
 }
 
 /** A download that failed all its tries is tried again by the next top-up after this time: 6 hours. */
@@ -199,6 +198,9 @@ interface ShowDao {
     @Query("SELECT * FROM show WHERE id = :id")
     suspend fun get(id: Long): ShowEntity?
 
+    @Query("SELECT * FROM show WHERE id IN (:ids)")
+    suspend fun getAll(ids: List<Long>): List<ShowEntity>
+
     @Query("SELECT * FROM show WHERE feedUrl = :url")
     suspend fun byUrl(url: String): ShowEntity?
 
@@ -235,9 +237,6 @@ interface EpisodeDao {
 
     @Query("$ROW WHERE e.showId = :showId ORDER BY e.publishedAt DESC")
     fun observeRows(showId: Long): Flow<List<EpisodeRow>>
-
-    @Query("$ROW WHERE e.download != 'NONE' ORDER BY e.publishedAt DESC")
-    fun observeDownloads(): Flow<List<EpisodeRow>>
 
     @Query("$ROW JOIN queue q ON q.episodeId = e.id ORDER BY q.position")
     fun observeQueue(): Flow<List<EpisodeRow>>
@@ -288,11 +287,47 @@ interface EpisodeDao {
     @Query("UPDATE episode SET analysis = :state, analysisNote = :note, analysisProgress = 0 WHERE id = :id")
     suspend fun setAnalysis(id: Long, state: AnalysisState, note: String?)
 
+    /** Many scans wait, in one write: each write makes the lists read again. */
+    @Query("UPDATE episode SET analysis = 'WAITING', analysisNote = NULL, analysisProgress = 0 WHERE id IN (:ids)")
+    suspend fun setScansWaiting(ids: List<Long>)
+
+    /** Many downloads wait, in one write. Gives nothing: read [showIdsOf] for their shows. */
+    @Query("UPDATE episode SET download = 'QUEUED', downloadedBytes = 0, filePath = NULL WHERE id IN (:ids)")
+    suspend fun setDownloadsWaiting(ids: List<Long>)
+
+    @Query("SELECT DISTINCT showId FROM episode WHERE id IN (:ids)")
+    suspend fun showIdsOf(ids: List<Long>): List<Long>
+
     @Query("UPDATE episode SET analysisNote = :step, analysisProgress = :progress WHERE id = :id")
     suspend fun setAnalysisProgress(id: Long, step: String, progress: Float)
 
-    /** Episodes whose check or download Android stopped: the app starts them again. */
-    @Query("SELECT * FROM episode WHERE analysis = 'RUNNING' OR download IN ('RUNNING', 'QUEUED')")
+    /** Downloads with no finished scan: never scanned, waiting, failed, or stopped part-way. */
+    /** Downloads with no finished scan, and none that runs now: never scanned, waiting or failed. */
+    @Query("SELECT id FROM episode WHERE download = 'DONE' AND analysis NOT IN ('DONE', 'RUNNING')")
+    suspend fun unscanned(): List<Long>
+
+    @Query("SELECT COALESCE(SUM(downloadedBytes), 0) FROM episode WHERE download = 'DONE'")
+    fun observeStoredBytes(): Flow<Long>
+
+    /** The next scan: a waiting download, in the queue's order first, then the others. */
+    @Query(
+        "SELECT e.id FROM episode e LEFT JOIN queue q ON q.episodeId = e.id " +
+            "WHERE e.analysis = 'WAITING' AND e.download = 'DONE' ORDER BY q.position IS NULL, q.position, e.id LIMIT 1",
+    )
+    suspend fun nextScan(): Long?
+
+    /** Scans that a stopped worker left as running wait again. Only one scan worker runs, so they are not running. */
+    @Query("UPDATE episode SET analysis = 'WAITING', analysisProgress = 0 WHERE analysis = 'RUNNING'")
+    suspend fun restartRunningScans()
+
+    /** A download that goes takes its waiting scan with it. */
+    @Query(
+        "UPDATE episode SET analysis = 'NONE', analysisNote = NULL, analysisProgress = 0 WHERE id = :id AND analysis IN ('WAITING', 'RUNNING')"
+    )
+    suspend fun cancelScan(id: Long)
+
+    /** Episodes whose scan or download Android can have stopped: the app starts them again when they have no work. */
+    @Query("SELECT * FROM episode WHERE analysis IN ('RUNNING', 'WAITING') OR download IN ('RUNNING', 'QUEUED')")
     suspend fun unfinished(): List<EpisodeEntity>
 
     @Query("SELECT audioUrl FROM episode WHERE showId = :showId ORDER BY publishedAt DESC LIMIT 1")
@@ -325,13 +360,15 @@ interface QueueDao {
 
 @Database(
     entities = [ShowEntity::class, EpisodeEntity::class, QueueEntry::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
     autoMigrations = [
         // 2: each show's play order (newest or oldest unplayed first), from the column's default.
         AutoMigration(from = 1, to = 2, spec = PodDatabase.To2::class),
         // 3: why a download failed, and when.
         AutoMigration(from = 2, to = 3),
+        // 4: no "most in the queue" limit and no "Off" (the owner, 2026-12-12: every download is in the queue).
+        AutoMigration(from = 3, to = 4, spec = PodDatabase.To4::class),
     ],
 )
 @TypeConverters(Converters::class)
@@ -340,6 +377,14 @@ abstract class PodDatabase : RoomDatabase() {
     class To2 : AutoMigrationSpec {
         override fun onPostMigrate(db: SupportSQLiteDatabase) {
             db.execSQL("UPDATE show SET keepDownloads = $DEFAULT_KEEP WHERE keepDownloads <= 0")
+        }
+    }
+
+    @DeleteColumn(tableName = "show", columnName = "maxInQueue")
+    @DeleteColumn(tableName = "show", columnName = "replaceOlder")
+    class To4 : AutoMigrationSpec {
+        override fun onPostMigrate(db: SupportSQLiteDatabase) {
+            db.execSQL("UPDATE show SET queueMode = 'ROTATION' WHERE queueMode = 'OFF'")
         }
     }
 

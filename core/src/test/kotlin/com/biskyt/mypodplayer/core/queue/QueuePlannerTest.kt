@@ -58,22 +58,11 @@ class QueuePlannerTest {
     }
 
     @Test
-    fun offAddsNothing() {
-        val result = QueuePlanner.insert(queue("AB"), QueueItem(99, 'C'.code.toLong()), ShowRule(QueueMode.OFF))
-        assertFalse(result.added)
-    }
-
-    @Test
-    fun aFullShowReplacesItsOldestOrWaits() {
-        val news = ShowRule(QueueMode.NEXT, maxInQueue = 1, replaceOlder = true)
-        val start = queue("BNC")
-        val replaced = QueuePlanner.insert(start, QueueItem(50, 'N'.code.toLong()), news)
-        assertEquals("NBC", shows(replaced.queue))
-        assertEquals(listOf(start[1]), replaced.removed)
-
-        val kept = QueuePlanner.insert(start, QueueItem(51, 'N'.code.toLong()), news.copy(replaceOlder = false))
-        assertFalse(kept.added)
-        assertEquals(start, kept.queue)
+    fun anEpisodeInTheQueueIsNotAddedTwice() {
+        val start = queue("AB")
+        val again = QueuePlanner.insert(start, start[0], ShowRule())
+        assertFalse(again.added)
+        assertEquals(start, again.queue)
     }
 
     @Test
@@ -82,5 +71,14 @@ class QueuePlannerTest {
         assertEquals("CABCAB", shows(QueuePlanner.tidy(queue("AABBCC"), rules)))
         // No round starts with the show that played just before it.
         assertEquals("BABA", shows(QueuePlanner.tidy(queue("AABB"), { ShowRule() }, nowPlayingShow = 'A'.code.toLong())))
+    }
+
+    @Test
+    fun anEpisodeGoesBeforeTheLaterEpisodesOfItsShowAndNothingMoves() {
+        val queue = listOf(QueueItem(13, 1), QueueItem(20, 2), QueueItem(21, 2))
+        // Show 1 plays 11, 12, 13. 12 goes before 13, then 11 before 12. 14 goes in by the rule, at its round's end.
+        val items = listOf(12L, 11L, 14L).map { QueueItem(it, 1) }
+        val result = QueuePlanner.insertInOrder(queue, items, ShowRule(), rank = { it.toInt() })
+        assertEquals(listOf(11L, 12L, 13L, 20L, 21L, 14L), result.queue.map { it.episodeId })
     }
 }

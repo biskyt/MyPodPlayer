@@ -10,24 +10,13 @@ enum class QueueMode {
 
     /** The new episode waits for its turn: after one episode of every other show in the queue. */
     ROTATION,
-
-    /** New episodes are not added. The user adds them by hand. */
-    OFF,
 }
 
 /**
  * A show's queue settings.
  * @param position For [QueueMode.EARLY]: the place in the queue, counted from 1 (1 plays next).
- * @param maxInQueue The most episodes of this show in the queue at one time. 0 means no limit.
- * @param replaceOlder When [maxInQueue] is full: true removes the show's oldest episode in the queue to make room
- *   (for news), false keeps the queue as it is and does not add the new one.
  */
-data class ShowRule(
-    val mode: QueueMode = QueueMode.ROTATION,
-    val position: Int = 3,
-    val maxInQueue: Int = 0,
-    val replaceOlder: Boolean = false,
-)
+data class ShowRule(val mode: QueueMode = QueueMode.ROTATION, val position: Int = 3)
 
 /** One episode in the queue. */
 data class QueueItem(val episodeId: Long, val showId: Long)
@@ -48,40 +37,24 @@ data class QueueItem(val episodeId: Long, val showId: Long)
  * show is [nowPlayingShow], so that a new episode of the same show does not play straight after it.
  */
 object QueuePlanner {
-    data class Result(val queue: List<QueueItem>, val added: Boolean, val removed: List<QueueItem> = emptyList())
+    data class Result(val queue: List<QueueItem>, val added: Boolean)
 
     fun insert(queue: List<QueueItem>, item: QueueItem, rule: ShowRule, nowPlayingShow: Long? = null): Result {
-        if (rule.mode == QueueMode.OFF || queue.any { it.episodeId == item.episodeId }) {
-            return Result(queue, added = false)
-        }
-        var working = queue
-        val removed = mutableListOf<QueueItem>()
-        if (rule.maxInQueue > 0) {
-            val own = working.filter { it.showId == item.showId }
-            if (own.size >= rule.maxInQueue) {
-                if (!rule.replaceOlder) return Result(queue, added = false)
-                val drop = own.take(own.size - rule.maxInQueue + 1).toSet()
-                removed += drop
-                working = working.filterNot { it in drop }
-            }
-        }
-        val position = placeFor(working, item.showId, rule, nowPlayingShow)
-        val result = working.toMutableList().apply { add(position, item) }
-        return Result(result, added = true, removed = removed)
+        if (queue.any { it.episodeId == item.episodeId }) return Result(queue, added = false)
+        val position = placeFor(queue, item.showId, rule, nowPlayingShow)
+        return Result(queue.toMutableList().apply { add(position, item) }, added = true)
     }
 
     /** Adds many episodes, in the order given (give them oldest first, so that a show keeps its own order). */
     fun insertAll(queue: List<QueueItem>, items: List<QueueItem>, rules: (Long) -> ShowRule, nowPlayingShow: Long? = null,): Result {
         var current = queue
         var any = false
-        val removed = mutableListOf<QueueItem>()
         for (item in items) {
             val step = insert(current, item, rules(item.showId), nowPlayingShow)
             current = step.queue
             any = any || step.added
-            removed += step.removed
         }
-        return Result(current, any, removed)
+        return Result(current, any)
     }
 
     /** The place for a new episode of [showId], from 0 (plays next) to the queue's size (plays last). */
@@ -95,9 +68,36 @@ object QueuePlanner {
         val wanted = when (rule.mode) {
             QueueMode.NEXT -> lower
             QueueMode.EARLY -> (rule.position - 1).coerceIn(lower, upper)
-            QueueMode.ROTATION, QueueMode.OFF -> upper
+            QueueMode.ROTATION -> upper
         }
         return apart(queue, wanted, upper, showId, nowPlayingShow)
+    }
+
+    /**
+     * Adds [items] of one show by its [rule], each in the show's order ([rank]: lower plays first). An item with a
+     * later episode of its show already in the queue goes just before the first such episode. Any other item goes in
+     * by the rule. Nothing that is in the queue moves, so the user's own order stays.
+     */
+    fun insertInOrder(
+        queue: List<QueueItem>,
+        items: List<QueueItem>,
+        rule: ShowRule,
+        rank: (Long) -> Int,
+        nowPlayingShow: Long? = null,
+    ): Result {
+        var current = queue
+        var any = false
+        for (item in items) {
+            if (current.any { it.episodeId == item.episodeId }) continue
+            val later = current.indexOfFirst { it.showId == item.showId && rank(it.episodeId) > rank(item.episodeId) }
+            current = if (later < 0) {
+                insert(current, item, rule, nowPlayingShow).queue
+            } else {
+                current.toMutableList().apply { add(later, item) }
+            }
+            any = true
+        }
+        return Result(current, any)
     }
 
     /**

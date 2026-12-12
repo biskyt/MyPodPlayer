@@ -2,6 +2,7 @@ package com.biskyt.mypodplayer.data
 
 import androidx.test.core.app.ApplicationProvider
 import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.core.queue.QueueMode
 import com.biskyt.mypodplayer.work.extension
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -26,6 +27,82 @@ class QueueAndFilesTest {
         assertEquals(listOf(ids[4], ids[1], ids[2], ids[3]), container.queue.ids())
         container.queue.moveBefore(ids[4], null)
         assertEquals(listOf(ids[1], ids[2], ids[3], ids[4]), container.queue.ids())
+    }
+
+    private fun episode(show: Long, n: Int) =
+        EpisodeEntity(showId = show, guid = "$show-$n", title = "E$n", audioUrl = "https://a.example/$show/$n.mp3", publishedAt = n * 1000L)
+
+    @Test
+    fun everyDownloadIsInTheQueueInItsShowsOrder() = runBlocking {
+        val db = container.db
+        val a = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val b = db.shows().insert(ShowEntity(feedUrl = "https://b.example/rss", title = "B"))
+        val aIds = db.episodes().insertAll((1..3).map { episode(a, it) })
+        val bId = db.episodes().insertAll(listOf(episode(b, 1))).single()
+        // The downloads start oldest first, but the show plays newest first. B takes its turn after A's first episode.
+        for (id in aIds + bId) container.download(listOf(id))
+        assertEquals(listOf(aIds[2], bId, aIds[1], aIds[0]), container.queue.ids())
+
+        // An episode taken out of the queue loses its download, so no download is left out of the queue.
+        container.removeFromQueue(aIds[0])
+        assertEquals(DownloadState.REMOVED, db.episodes().get(aIds[0])!!.download)
+        container.queueAllDownloads()
+        assertEquals(listOf(aIds[2], bId, aIds[1]), container.queue.ids())
+    }
+
+    @Test
+    fun aDownloadThatIsNotQueuedGoesInWhenTheAppOpens() = runBlocking {
+        val db = container.db
+        val a = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val ids = db.episodes().insertAll((1..2).map { episode(a, it) })
+        ids.forEach { db.episodes().setDownloaded(it, 1, "/x/$it.mp3") }
+        container.queueAllDownloads()
+        assertEquals(ids.reversed(), container.queue.ids())
+    }
+
+    @Test
+    fun scanAllPutsEveryDownloadWithNoFinishedScanInTheScanQueue() = runBlocking {
+        val db = container.db
+        val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val ids = db.episodes().insertAll(
+            (1..4).map { EpisodeEntity(showId = show, guid = "$it", title = "E$it", audioUrl = "https://a.example/$it.mp3") },
+        )
+        ids.take(3).forEach { db.episodes().setDownloaded(it, 1, "/x/$it.mp3") }
+        db.episodes().setSegments(ids[0], emptyList(), null)
+        db.episodes().setAnalysis(ids[1], AnalysisState.WAITING, null)
+        // Episode 3 was never scanned, and episode 4 is not downloaded.
+        assertEquals(2, container.scanAllDownloads())
+        assertEquals(AnalysisState.DONE, db.episodes().get(ids[0])!!.analysis)
+        assertEquals(AnalysisState.WAITING, db.episodes().get(ids[2])!!.analysis)
+        assertEquals(AnalysisState.NONE, db.episodes().get(ids[3])!!.analysis)
+    }
+
+    @Test
+    fun oneWorkerScansEachWaitingDownloadInTurn() = runBlocking {
+        val db = container.db
+        val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val ids = db.episodes().insertAll((1..3).map { episode(show, it) })
+        // Two downloads wait for a scan. Their files are not there, so each scan fails with its reason.
+        ids.take(2).forEach { db.episodes().setDownloaded(it, 1, "/missing/$it.mp3") }
+        db.episodes().setScansWaiting(ids.take(2))
+        // The third one's download went: its scan does not wait any more.
+        db.episodes().setScansWaiting(listOf(ids[2]))
+        container.deleteDownload(ids[2], byUser = true)
+        val worker = androidx.work.testing.TestListenableWorkerBuilder<com.biskyt.mypodplayer.work.AnalysisWorker>(
+            ApplicationProvider.getApplicationContext(),
+        ).build()
+        assertEquals(androidx.work.ListenableWorker.Result.success(), worker.doWork())
+        assertEquals(listOf(AnalysisState.FAILED, AnalysisState.FAILED, AnalysisState.NONE), ids.map { db.episodes().get(it)!!.analysis })
+    }
+
+    @Test
+    fun savedDefaultsWithOffKeepTheirOtherSettings() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val saved = """{"playOrder":"OLDEST_FIRST","queueMode":"OFF","keepDownloads":7}"""
+        val defaults = json.decodeFromString<ShowDefaults>(withoutOff(saved))
+        assertEquals(com.biskyt.mypodplayer.core.queue.QueueMode.ROTATION, defaults.queueMode)
+        assertEquals(7, defaults.keepDownloads)
+        assertEquals(com.biskyt.mypodplayer.core.queue.PlayOrder.OLDEST_FIRST, defaults.playOrder)
     }
 
     @Test
@@ -54,8 +131,6 @@ class ShowDefaultsTest {
             playOrder = com.biskyt.mypodplayer.core.queue.PlayOrder.OLDEST_FIRST,
             queueMode = com.biskyt.mypodplayer.core.queue.QueueMode.EARLY,
             queuePosition = 5,
-            maxInQueue = 2,
-            replaceOlder = true,
             autoDownload = false,
             keepDownloads = 7,
             speed = 1.5f,

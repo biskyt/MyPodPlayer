@@ -10,11 +10,10 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import androidx.work.WorkQuery
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.PodApp
 import com.biskyt.mypodplayer.core.ads.SegmentSource
 import com.biskyt.mypodplayer.core.ads.Segments
@@ -56,25 +55,17 @@ class Jobs(private val context: Context) {
 
     fun cancelDownload(episodeId: Long) = work.cancelUniqueWork("download-$episodeId")
 
-    /** The episodes, of [episodeIds], whose scan still waits or runs. One query for them all. */
-    suspend fun activeScans(episodeIds: List<Long>): Set<Long> {
-        if (episodeIds.isEmpty()) return emptySet()
-        val names = episodeIds.associateBy { scanName(it) }
-        val query = WorkQuery.Builder.fromUniqueWorkNames(names.keys.toList())
-            .addStates(listOf(WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED))
-            .build()
-        return withContext(Dispatchers.IO) { work.getWorkInfos(query).get() }.flatMap { it.tags }.mapNotNull { names[it] }.toSet()
-    }
-
-    fun analyse(episodeId: Long, whileCharging: Boolean, wifiOnly: Boolean, policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE) {
+    /**
+     * Starts the scan worker, which scans the waiting downloads one after another (see [AnalysisWorker]). KEEP leaves a
+     * worker that waits or runs: it finds the new waiting scans itself.
+     */
+    fun scans(whileCharging: Boolean, wifiOnly: Boolean) {
         val constraints = network(wifiOnly).setRequiresCharging(whileCharging).setRequiresBatteryNotLow(true).build()
         val request = OneTimeWorkRequestBuilder<AnalysisWorker>()
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_S, TimeUnit.SECONDS)
-            .setInputData(workDataOf(EPISODE to episodeId))
-            .addTag(scanName(episodeId))
             .build()
-        work.enqueueUniqueWork(scanName(episodeId), policy, request)
+        work.enqueueUniqueWork(SCANS, ExistingWorkPolicy.KEEP, request)
     }
 
     /**
@@ -109,7 +100,7 @@ class Jobs(private val context: Context) {
     companion object {
         const val EPISODE = "episode"
 
-        fun scanName(episodeId: Long) = "analyse-$episodeId"
+        const val SCANS = "scans"
         const val DAILY = "daily-check"
         const val MODEL = "whisper-model"
 
@@ -269,19 +260,35 @@ private suspend fun copy(input: InputStream, file: File, append: Boolean = false
     return done
 }
 
-/** Finds the parts of a downloaded episode to skip. */
+/**
+ * Scans the waiting downloads one after another, in the queue's order, until none waits. One worker for every scan:
+ * two scans at once share the NPU and the processor, and both are slow. A scan that waits holds no WorkManager slot
+ * and has no notification. When Android stops the worker (the charger goes), the scan waits again, and the worker
+ * starts again when the phone is ready.
+ */
 class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val c = applicationContext.container
-        val id = inputData.getLong(Jobs.EPISODE, -1)
-        val episode = c.db.episodes().get(id) ?: return Result.failure()
-        val show = c.db.shows().get(episode.showId) ?: return Result.failure()
-        if (episode.download != DownloadState.DONE) return Result.failure()
+        c.db.episodes().restartRunningScans()
+        while (true) {
+            val id = c.db.episodes().nextScan() ?: return Result.success()
+            scan(c, id)
+        }
+    }
+
+    /** Scans one episode. A failure is saved with its reason (FAILED), and the worker goes on to the next one. */
+    private suspend fun scan(c: AppContainer, id: Long) {
+        // Read now: the scan can have waited a long time, and the user can have marked parts since.
+        val episode = c.db.episodes().get(id) ?: return
+        val show = c.db.shows().get(episode.showId)
+        if (show == null) {
+            c.db.episodes().setAnalysis(id, AnalysisState.NONE, null)
+            return
+        }
         c.db.episodes().setAnalysis(id, AnalysisState.RUNNING, null)
         // A scan with a transcript can take minutes: in the foreground, Android does not stop it.
-        val notification = Foreground.scanNote(id)
-        Foreground.show(this, notification, "Scan: ${episode.title}")
-        return try {
+        Foreground.show(this, Foreground.SCAN_NOTE, "Scan: ${episode.title}")
+        try {
             val throttle = Throttle(PROGRESS_MS)
             var lastStep = ""
             val outcome = c.analyzer.analyse(episode, show) { step, done ->
@@ -289,30 +296,20 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 if (throttle.due(force = step != lastStep)) {
                     lastStep = step
                     c.db.episodes().setAnalysisProgress(id, step, done)
-                    Foreground.show(this, notification, "$step: ${episode.title}", done)
+                    Foreground.show(this, Foreground.SCAN_NOTE, "$step: ${episode.title}", done)
                 }
             }
             // Segments that the user marked stay, merged with the found ones.
             val kept = episode.segments.filter { it.source == SegmentSource.USER }
             c.db.episodes().setSegments(id, Segments.merge(outcome.segments + kept), outcome.notes.joinToString("\n").ifEmpty { null })
-            Result.success()
         } catch (e: CancellationException) {
             withContext(NonCancellable) { c.db.episodes().setAnalysis(id, AnalysisState.WAITING, null) }
             throw e
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             Log.w("AnalysisWorker", "Scan of episode $id failed", e)
-            if (runAttemptCount + 1 < MAX_SCAN_TRIES) {
-                c.db.episodes().setAnalysis(id, AnalysisState.WAITING, null)
-                Result.retry()
-            } else {
-                c.db.episodes().setAnalysis(id, AnalysisState.FAILED, failure(e))
-                Result.failure()
-            }
+            c.scanLog.add("Scan of \"${episode.title}\" failed: ${failure(e)}")
+            c.db.episodes().setAnalysis(id, AnalysisState.FAILED, failure(e))
         }
-    }
-
-    private companion object {
-        const val MAX_SCAN_TRIES = 3
     }
 }
 

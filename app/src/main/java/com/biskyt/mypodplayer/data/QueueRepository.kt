@@ -12,7 +12,8 @@ import kotlinx.coroutines.sync.withLock
  * The play queue ("Up next"). Episodes that the feeds bring go in by each show's rule ([QueuePlanner]). The user can
  * also add, move and remove episodes by hand. The episode that plays now is not in the queue.
  */
-class QueueRepository(private val db: PodDatabase) {
+/** [lastPlayed] is the episode that the player has (it plays or is paused), also after the app's process ended. */
+class QueueRepository(private val db: PodDatabase, private val lastPlayed: () -> Long? = { null }) {
     private val lock = Mutex()
 
     /** The episode that plays now, so that a new episode of its show does not go straight after it. */
@@ -69,17 +70,53 @@ class QueueRepository(private val db: PodDatabase) {
         insert(
             catchingUp.flatMap { show ->
                 val briefs = episodes[show.id].orEmpty()
-                CatchUp.toQueue(briefs.map { it.forCatchUp() }, queued, nowPlaying?.episodeId, CatchUp.want(show.rule))
+                CatchUp.toQueue(briefs.map { it.forCatchUp() }, queued, nowPlaying?.episodeId)
                     .map { QueueItem(it, show.id) }
             },
         )
+    }
+
+    /**
+     * Adds the unplayed episodes of [showIds] that are downloaded or wait or run to download, and are not in the
+     * queue, by each show's rule and in the show's order ([QueuePlanner.insertInOrder]). Nothing in the queue moves.
+     * The queue is the app's one list (the owner, 2026-12-12): each download is in it from its start, with its state.
+     * The app calls this when downloads start, and for every show when it opens (a repair for older data).
+     */
+    suspend fun addDownloads(showIds: Collection<Long>) {
+        val shows = db.shows().getAll(showIds.distinct()).filter { it.subscribed }
+        if (shows.isEmpty()) return
+        val episodes = db.episodes().briefs(shows.map { it.id }).groupBy { it.showId }
+        lock.withLock {
+            var queue = db.queue().items()
+            // The player's episode is not in the queue, also when it is paused after the app's process ended.
+            val skip = queue.map { it.episodeId }.toSet() + listOfNotNull(nowPlaying?.episodeId ?: lastPlayed())
+            var changed = false
+            for (show in shows) {
+                val briefs = episodes[show.id].orEmpty()
+                val downloaded = briefs.filter { it.download in IN_QUEUE }.map { it.id }.toSet()
+                val ordered = CatchUp.inOrder(briefs.map { it.forCatchUp() }, show.playOrder).map { it.id }
+                val add = ordered.filter { it in downloaded && it !in skip }
+                if (add.isEmpty()) continue
+                val rank = ordered.withIndex().associate { (i, id) -> id to i }
+                val result = QueuePlanner.insertInOrder(
+                    queue,
+                    add.map { QueueItem(it, show.id) },
+                    show.rule,
+                    rank = { rank[it] ?: Int.MAX_VALUE },
+                    nowPlayingShow = nowPlayingShow,
+                )
+                queue = result.queue
+                changed = changed || result.added
+            }
+            if (changed) db.queue().replace(queue.map { it.episodeId })
+        }
     }
 
     /** Puts episodes in by their shows' rules. */
     private suspend fun insert(items: List<QueueItem>) = lock.withLock {
         if (items.isEmpty()) return@withLock
         val result = QueuePlanner.insertAll(db.queue().items(), items, rules(), nowPlayingShow)
-        if (result.added || result.removed.isNotEmpty()) db.queue().replace(result.queue.map { it.episodeId })
+        if (result.added) db.queue().replace(result.queue.map { it.episodeId })
     }
 
     suspend fun playNext(episode: EpisodeEntity) = edit { q ->
@@ -130,3 +167,6 @@ class QueueRepository(private val db: PodDatabase) {
         db.queue().replace(change(db.queue().items()).map { it.episodeId })
     }
 }
+
+/** The download states of an episode that is in the queue: it downloads, waits to download, or is downloaded. */
+val IN_QUEUE = setOf(DownloadState.QUEUED, DownloadState.RUNNING, DownloadState.DONE)

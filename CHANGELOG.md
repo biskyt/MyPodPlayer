@@ -3,8 +3,7 @@
 ## 0.1.0 (not released)
 - Search for shows, see the top shows, or add a feed by its address.
 - New episodes go into the queue in turns, so that every show gets its go.
-- Each show can play next, go in at a set place, wait its turn, or stay out of the queue.
-- A show can keep a set number of episodes in the queue, and the newest can replace the oldest.
+- Each show can play next, go in at a set place, or wait its turn.
 - The app checks for new episodes every day at a time that you choose.
 - Downloads come on Wi-Fi, and the app keeps the newest downloads of each show.
 - The app scans for adverts, sponsor messages, intros and outros, and skips adverts, with a short, soft bleep.
@@ -22,6 +21,12 @@
 - The player has a sleep timer, playback speeds, and a speed for each show.
 - Each show plays newest first, or oldest first to catch up on it.
 - The next episodes of each show stay downloaded, the queued ones first.
+- Up next is the one list: each download is in it, with its download and scan state.
+- Filters on Up next show the episodes that download or wait for a scan.
+- "Scan all" on Up next puts every download that has no scan in the scan queue.
+- A scan that Android stopped starts again when the app opens.
+- Settings › Scan log shows what each scan did and how long it took.
+- Only one scan runs at a time, and Whisper finds the NPU's libraries.
 - "Request without ad insertion" (on by default) asks for files in a way that some hosts fill with no adverts.
 - "Test ad insertion" in Podcast Settings tells you if the host inserts adverts, and if the app avoids them.
 - The app uses the word "podcast" everywhere, and its text is in plain English.

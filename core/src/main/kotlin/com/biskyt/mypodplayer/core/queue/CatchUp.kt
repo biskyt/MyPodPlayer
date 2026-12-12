@@ -20,7 +20,7 @@ object CatchUp {
      * The episodes to add, oldest first: the oldest unplayed ones that are not queued and do not play now, so that the
      * show has [want] episodes in the queue.
      */
-    fun toQueue(episodes: List<CatchUpEpisode>, queued: Set<Long>, playing: Long?, want: Int): List<Long> {
+    fun toQueue(episodes: List<CatchUpEpisode>, queued: Set<Long>, playing: Long?, want: Int = 1): List<Long> {
         val missing = want - episodes.count { it.id in queued }
         if (missing <= 0) return emptyList()
         return episodes.asSequence()
@@ -42,10 +42,11 @@ object CatchUp {
         val unplayed = episodes.filterNot { it.played }
         val place = queue.withIndex().associate { (i, id) -> id to i }
         val queued = unplayed.filter { it.id in place }.sortedBy { place.getValue(it.id) }
-        val rest = unplayed.filter { it.id !in place }.sortedWith(if (order == PlayOrder.OLDEST_FIRST) byDate else byDate.reversed())
+        val rest = inOrder(unplayed.filter { it.id !in place }, order)
         return (queued + rest).take(keep).map { it.id }
     }
 
-    /** How many episodes an oldest-first show keeps in the queue: one, or the show's limit when it has one. */
-    fun want(rule: ShowRule) = maxOf(1, rule.maxInQueue)
+    /** A show's unplayed episodes in its [order]: oldest first or newest first. */
+    fun inOrder(episodes: List<CatchUpEpisode>, order: PlayOrder): List<CatchUpEpisode> =
+        episodes.filterNot { it.played }.sortedWith(if (order == PlayOrder.OLDEST_FIRST) byDate else byDate.reversed())
 }

@@ -93,7 +93,12 @@ class DownloadsAndDefaultsTest {
         val show = container.db.shows().get(first)!!
         assertEquals(PlayOrder.OLDEST_FIRST, show.playOrder)
         assertEquals(5, show.keepDownloads)
-        assertEquals(listOf("Show 1"), container.queue.ids().map { container.db.episodes().get(it)!!.title })
+        // Catching up with five kept: the queued downloads (Show 4 to 6) stay, and the oldest two join them. Each
+        // download is in the queue, oldest first.
+        assertEquals(
+            listOf("Show 1", "Show 2", "Show 4", "Show 5", "Show 6"),
+            container.queue.ids().map { container.db.episodes().get(it)!!.title }.take(5),
+        )
     }
 
     @Test

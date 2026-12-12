@@ -23,6 +23,10 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
 
     /** "NPU" or "CPU": where the encoder runs. */
     val engine: String
+
+    /** Why the NPU did not take the encoder, when it did not: ONNX Runtime's message. */
+    var npuError: String? = null
+        private set
     private val encoder: OrtSession
     private val decoder: OrtSession
 
@@ -48,11 +52,18 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
      */
     private fun npuEncoder(encoderFile: File, compiled: File): OrtSession? {
         if (compiled.exists()) {
-            runCatching { env.createSession(compiled.path, npuOptions(keepIn = null)) }.getOrNull()?.let { return it }
+            runCatching { env.createSession(compiled.path, npuOptions(keepIn = null)) }
+                .onFailure { npuError = "The kept compiled encoder did not load: ${it.message ?: it.javaClass.simpleName}" }
+                .getOrNull()?.let { return it }
             compiled.delete()
         }
         return runCatching { env.createSession(encoderFile.path, npuOptions(keepIn = compiled)) }
-            .onFailure { compiled.delete() }
+            // A new compile that works clears the kept form's error: the NPU runs.
+            .onSuccess { npuError = null }
+            .onFailure {
+                compiled.delete()
+                npuError = it.message ?: it.javaClass.simpleName
+            }
             .getOrNull()
     }
 

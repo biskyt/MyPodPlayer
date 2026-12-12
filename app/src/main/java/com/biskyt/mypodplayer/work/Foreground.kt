@@ -44,16 +44,14 @@ object Foreground {
     }
 
     /**
-     * Notification numbers, apart from each other and from the player's (Media3 uses 1001): a download's and a scan's
-     * come from the episode's id.
+     * Notification numbers, apart from each other and from the player's (Media3 uses 1001): a download's
+     * comess from the episode's id.
      */
     fun downloadNote(episodeId: Long) = DOWNLOADS + episodeId.toInt()
 
-    fun scanNote(episodeId: Long) = SCANS + episodeId.toInt()
-
     const val MODEL_NOTE = 2
+    const val SCAN_NOTE = 3
     private const val DOWNLOADS = 1 shl 29
-    private const val SCANS = 1 shl 30
 
     private fun channel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)

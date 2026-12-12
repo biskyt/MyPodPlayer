@@ -41,6 +41,8 @@ class Analyzer(
     private val http: OkHttpClient,
     private val whisper: WhisperTranscriber,
     private val whisperFiles: WhisperFiles,
+    /** The scan log (Settings › Scan log). */
+    private val log: (String) -> Unit,
     /** True when the user lets the app make transcripts with Whisper. */
     private val whisperOn: suspend () -> Boolean,
     /** Starts the model's download (on Wi-Fi), when a scan needs it and it is not on the phone yet. */
@@ -69,6 +71,7 @@ class Analyzer(
                 if (settings.transcribe) "Read transcript" to { part -> words(episode, file, area, duration, part, notes) } else null,
             )
             val job = coroutineContext.job
+            log("Scan of \"${episode.title}\" (${show.title}) starts: ${steps.joinToString { it.first }}")
             steps.forEachIndexed { i, (name, block) ->
                 coroutineContext.ensureActive()
                 progress(name, i.toFloat() / steps.size)
@@ -79,16 +82,21 @@ class Analyzer(
                 }
                 val start = System.currentTimeMillis()
                 val result = runCatching { block(part) }
-                val seconds = "%.1f s".format((System.currentTimeMillis() - start) / 1000.0)
+                val seconds = seconds(start)
                 result.onSuccess {
                     found += it
                     notes += "$name: ${it.size} found, $seconds"
                 }.onFailure {
                     // A stop from WorkManager ends the whole analysis, not only this step.
-                    if (it is CancellationException) throw it
+                    if (it is CancellationException) {
+                        log("$name stopped by Android after $seconds")
+                        throw it
+                    }
                     notes += "$name: failed after $seconds: ${it.message ?: it.javaClass.simpleName}"
                 }
+                log(notes.last())
             }
+            log("Scan of \"${episode.title}\" ends")
             progress("Done", 1f)
             Outcome(Segments.merge(found.filter { area.contains(it, duration) }), notes)
         }
@@ -219,7 +227,7 @@ class Analyzer(
                 error("The speech model is not on the phone yet. It downloads on Wi-Fi")
             }
             else -> {
-                // Whisper is most of the scan's time: its progress moves the ring.
+                // Whisper is most of the scan's time: its progress moves the ring. One scan runs at a time (AnalysisWorker).
                 val cues = whisper.transcribe(file, area.ranges(duration), part)
                 notes += "Whisper ran on the ${whisper.engine}"
                 cues

@@ -82,7 +82,6 @@ fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> 
                         val badge = when (show.queueMode) {
                             QueueMode.NEXT -> "Next"
                             QueueMode.EARLY -> "#${show.queuePosition}"
-                            QueueMode.OFF -> "Off"
                             QueueMode.ROTATION -> null
                         }
                         if (badge != null) {

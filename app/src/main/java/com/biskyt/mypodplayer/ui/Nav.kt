@@ -44,7 +44,9 @@ class Nav(tab: Tab = Tab.QUEUE, showId: Long? = null, episodeId: Long? = null, p
     companion object {
         val saver = listSaver<Nav, Any?>(
             save = { listOf(it.tab.name, it.showId, it.episodeId, it.playerOpen) },
-            restore = { Nav(Tab.valueOf(it[0] as String), it[1] as Long?, it[2] as Long?, it[3] as Boolean) },
+            restore = {
+                Nav(Tab.entries.firstOrNull { tab -> tab.name == it[0] } ?: Tab.QUEUE, it[1] as Long?, it[2] as Long?, it[3] as Boolean)
+            },
         )
     }
 }

@@ -2,8 +2,8 @@ package com.biskyt.mypodplayer
 
 import android.content.Context
 import androidx.room.withTransaction
-import androidx.work.ExistingWorkPolicy
 import com.biskyt.mypodplayer.analysis.Analyzer
+import com.biskyt.mypodplayer.analysis.ScanLog
 import com.biskyt.mypodplayer.analysis.WhisperFiles
 import com.biskyt.mypodplayer.analysis.WhisperTranscriber
 import com.biskyt.mypodplayer.core.queue.CatchUp
@@ -14,11 +14,13 @@ import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeBrief
 import com.biskyt.mypodplayer.data.FeedRepository
 import com.biskyt.mypodplayer.data.Http
+import com.biskyt.mypodplayer.data.IN_QUEUE
 import com.biskyt.mypodplayer.data.PodDatabase
 import com.biskyt.mypodplayer.data.QueueRepository
 import com.biskyt.mypodplayer.data.RETRY_FAILED_MS
 import com.biskyt.mypodplayer.data.SettingsRepository
 import com.biskyt.mypodplayer.data.ShowEntity
+import com.biskyt.mypodplayer.player.LastPlayed
 import com.biskyt.mypodplayer.work.Jobs
 import com.biskyt.mypodplayer.work.partFiles
 import java.io.File
@@ -38,13 +40,16 @@ class AppContainer(
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val settings = SettingsRepository(context)
     val jobs = Jobs(context)
-    val queue = QueueRepository(db)
+    val queue = QueueRepository(db) { LastPlayed.get(context) }
     val whisperFiles = WhisperFiles(context)
+    val scanLog = ScanLog(context)
+
     val analyzer = Analyzer(
         db,
         http,
-        WhisperTranscriber(context, whisperFiles),
+        WhisperTranscriber(context, whisperFiles, scanLog::add),
         whisperFiles,
+        scanLog::add,
         whisperOn = { settings.current().whisper },
         fetchModel = { jobs.downloadModel() },
     )
@@ -68,9 +73,12 @@ class AppContainer(
         }
     }
 
+    /** Downloads episodes. Each goes into the queue as its download starts: the queue is the app's one list. */
     suspend fun download(episodeIds: List<Long>) {
         val wifi = settings.current().wifiOnly
-        episodeIds.forEach { db.episodes().setDownload(it, DownloadState.QUEUED, 0, null) }
+        if (episodeIds.isEmpty()) return
+        db.episodes().setDownloadsWaiting(episodeIds)
+        queue.addDownloads(db.episodes().showIdsOf(episodeIds))
         jobs.download(episodeIds, wifi)
     }
 
@@ -79,6 +87,7 @@ class AppContainer(
         jobs.cancelDownload(episodeId)
         val episode = db.episodes().get(episodeId) ?: return
         db.episodes().setDownload(episodeId, if (byUser) DownloadState.REMOVED else DownloadState.NONE, 0, null)
+        db.episodes().cancelScan(episodeId)
         episode.filePath?.let { File(it).delete() }
         // A download that stopped part-way keeps its part and size files: they go too.
         partFiles(context, episodeId).forEach { it.delete() }
@@ -107,8 +116,9 @@ class AppContainer(
         CatchUp.ready(episodes.map { it.forCatchUp() }, queued, show.playOrder, show.keepDownloads).toSet()
 
     /**
-     * After a download: starts the scan if the show wants it. No download is deleted here: the user's own downloads
-     * stay, and played downloads go when they are played (Settings › Delete played downloads).
+     * After a download: the scan starts if the show wants it. The episode is in the queue already, from its start.
+     * No download is deleted here: the user's own downloads stay, and played downloads go when they are played
+     * (Settings › Delete played downloads).
      */
     suspend fun downloaded(episodeId: Long) {
         val episode = db.episodes().get(episodeId) ?: return
@@ -116,26 +126,56 @@ class AppContainer(
         if (show.ads.find) analyse(episodeId)
     }
 
-    suspend fun analyse(episodeId: Long) {
+    /** Puts every unplayed download that is not in the queue into the queue: each time the app opens. */
+    suspend fun queueAllDownloads() = queue.addDownloads(db.shows().subscribed().map { it.id })
+
+    /**
+     * Takes an episode out of the queue. Every unplayed download is in the queue, so its download goes too: the
+     * top-up then leaves it (REMOVED).
+     */
+    suspend fun removeFromQueue(episodeId: Long) {
+        // The episode that plays now is not in the queue: its file stays.
+        if (episodeId !in queue.ids()) return
+        queue.remove(episodeId)
+        val download = db.episodes().get(episodeId)?.download ?: return
+        if (download in IN_QUEUE) deleteDownload(episodeId, byUser = true)
+    }
+
+    suspend fun analyse(episodeId: Long) = analyse(listOf(episodeId))
+
+    /** Sets the scans of [episodeIds] to wait, and starts the scan worker, which scans them one after another. */
+    private suspend fun analyse(episodeIds: List<Long>) {
+        if (episodeIds.isEmpty()) return
+        db.episodes().setScansWaiting(episodeIds)
+        startScans()
+    }
+
+    /** Starts the scan worker, if it does not wait or run already. */
+    private suspend fun startScans() {
         val s = settings.current()
-        db.episodes().setAnalysis(episodeId, AnalysisState.WAITING, null)
-        jobs.analyse(episodeId, s.analyseWhileCharging, s.wifiOnly)
+        jobs.scans(s.analyseWhileCharging, s.wifiOnly)
+    }
+
+    /**
+     * Puts every download with no finished scan in the scan line, in one go: never scanned, waiting, or failed. The
+     * scan that runs now goes on. The scans then wait for the charging and Wi-Fi settings. Gives the number put in line.
+     */
+    suspend fun scanAllDownloads(): Int {
+        val ids = db.episodes().unscanned()
+        analyse(ids)
+        return ids.size
     }
 
     /**
      * Starts again the checks and downloads that Android stopped (the charger went, Wi-Fi went, or its time limit
-     * passed). Work that still runs is kept.
+     * passed). With scans that wait or run, the scan worker starts if it does not wait or run already: so no scan is
+     * left with no worker. Work that still waits or runs is kept.
      */
     suspend fun resumeUnfinished() {
         val s = settings.current()
         val unfinished = db.episodes().unfinished()
-        // WorkManager can start the app to run a worker: a scan that still runs stays as it is.
-        val running = jobs.activeScans(unfinished.filter { it.analysis == AnalysisState.RUNNING }.map { it.id })
-        for (episode in unfinished) {
-            if (episode.analysis == AnalysisState.RUNNING && episode.id !in running) {
-                db.episodes().setAnalysis(episode.id, AnalysisState.WAITING, null)
-                jobs.analyse(episode.id, s.analyseWhileCharging, s.wifiOnly, ExistingWorkPolicy.KEEP)
-            }
+        if (unfinished.any { it.download == DownloadState.DONE && it.analysis in listOf(AnalysisState.WAITING, AnalysisState.RUNNING) }) {
+            startScans()
         }
         // A download that still runs is kept: downloads go in with KEEP.
         val downloads = unfinished.filter { it.download == DownloadState.RUNNING || it.download == DownloadState.QUEUED }

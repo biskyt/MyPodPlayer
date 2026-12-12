@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -42,7 +43,9 @@ import com.biskyt.mypodplayer.importer.ImportReport
 import com.biskyt.mypodplayer.importer.OpmlFiles
 import com.biskyt.mypodplayer.importer.PodcastAddict
 import com.biskyt.mypodplayer.work.Jobs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,6 +117,7 @@ fun SettingsScreen(container: AppContainer) {
                 "For podcasts with no transcript. Whisper runs on the phone, on its NPU if it has one. Nothing leaves the phone.",
             ) { on -> update { it.copy(whisper = on) } }
             if (s.whisper) SpeechModel(container)
+            ScanLogButton(container)
 
             SectionTitle("Playback")
             SwitchRow(
@@ -248,6 +252,53 @@ private fun SpeechModel(container: AppContainer) {
         }
     }
 }
+
+/** Settings › Scan log: what each scan did and how long it took, with Share and Clear. */
+@Composable
+private fun ScanLogButton(container: AppContainer) {
+    val context = LocalContext.current
+    var text by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    TextButton(
+        onClick = { scope.launch { text = withContext(Dispatchers.IO) { container.scanLog.read() } } },
+        modifier = Modifier.padding(horizontal = 8.dp),
+    ) { Text("Scan log") }
+    text?.let { log ->
+        AlertDialog(
+            onDismissRequest = { text = null },
+            title = { Text("Scan log") },
+            text = {
+                // The newest lines last, as written. The dialog shows the end of a long log.
+                Text(
+                    log.ifEmpty { "No scans yet." }.takeLast(SHOWN_CHARS),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.verticalScroll(rememberScrollState(Int.MAX_VALUE)),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, log)
+                        context.startActivity(Intent.createChooser(send, "Share the scan log"))
+                    },
+                    enabled = log.isNotEmpty(),
+                ) { Text("Share") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        scope.launch(Dispatchers.IO) { container.scanLog.clear() }
+                        text = null
+                    }) { Text("Clear") }
+                    TextButton(onClick = { text = null }) { Text("Close") }
+                }
+            },
+        )
+    }
+}
+
+/** The dialog shows this much of the log's end. Share sends all of it. */
+private const val SHOWN_CHARS = 20_000
 
 /**
  * Whether Android lets the app run in the background without limits. Samsung phones often stop background work, so

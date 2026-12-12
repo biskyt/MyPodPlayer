@@ -27,12 +27,6 @@ class CatchUpTest {
     }
 
     @Test
-    fun aLimitKeepsMoreThanOneQueued() {
-        assertEquals(1, CatchUp.want(ShowRule()))
-        assertEquals(3, CatchUp.want(ShowRule(maxInQueue = 3)))
-    }
-
-    @Test
     fun theNewestUnplayedEpisode() {
         assertEquals(4L, CatchUp.newest(episodes))
         assertEquals(null, CatchUp.newest(episodes.map { it.copy(played = true) }))
@@ -45,5 +39,13 @@ class CatchUpTest {
         assertEquals(listOf(3L, 2L), CatchUp.ready(episodes, queue = listOf(3L), order = PlayOrder.OLDEST_FIRST, keep = 2))
         // Played episodes are never ready.
         assertEquals(listOf(2L, 3L, 4L), CatchUp.ready(episodes, queue = emptyList(), order = PlayOrder.OLDEST_FIRST, keep = 10))
+    }
+
+    @Test
+    fun aShowsOrderLeavesOutPlayedEpisodes() {
+        // Episode 1 is the oldest. Episode 2 is played.
+        val episodes = listOf(3L, 1L, 2L).map { CatchUpEpisode(it, publishedAt = it * 1000, played = it == 2L) }
+        assertEquals(listOf(3L, 1L), CatchUp.inOrder(episodes, PlayOrder.NEWEST_FIRST).map { it.id })
+        assertEquals(listOf(1L, 3L), CatchUp.inOrder(episodes, PlayOrder.OLDEST_FIRST).map { it.id })
     }
 }

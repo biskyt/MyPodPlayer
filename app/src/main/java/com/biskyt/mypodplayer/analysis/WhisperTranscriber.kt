@@ -1,12 +1,14 @@
 package com.biskyt.mypodplayer.analysis
 
 import android.content.Context
+import android.system.Os
 import com.biskyt.mypodplayer.core.ads.Cue
 import com.biskyt.mypodplayer.core.ads.ShortList
 import com.biskyt.mypodplayer.core.whisper.LogMel
 import com.biskyt.mypodplayer.core.whisper.OrtWhisperModel
 import com.biskyt.mypodplayer.core.whisper.Whisper
 import com.biskyt.mypodplayer.core.whisper.WhisperText
+import com.biskyt.mypodplayer.ui.clock
 import java.io.File
 
 /**
@@ -41,27 +43,51 @@ class WhisperFiles(context: Context) {
 }
 
 /** Makes timed transcripts with Whisper, on the NPU where the phone has one (see [OrtWhisperModel]). */
-class WhisperTranscriber(private val context: Context, private val files: WhisperFiles) {
+class WhisperTranscriber(private val context: Context, private val files: WhisperFiles, private val log: (String) -> Unit) {
     /** "NPU" or "CPU": where the encoder ran last. */
     var engine: String? = null
         private set
+
+    /**
+     * Tells Qualcomm's NPU driver where the app's NPU libraries are. The driver loads a part of QNN (the "skel"
+     * library, such as libQnnHtpV75Skel.so) on the NPU itself, and finds it only in the folders of ADSP_LIBRARY_PATH.
+     * Without the app's own folder there, the NPU does not start, and Whisper runs on the CPU.
+     */
+    private val npuPathSet: Unit by lazy { npuLibraries() }
+
+    private fun npuLibraries() {
+        val folders = listOf(context.applicationInfo.nativeLibraryDir) + SYSTEM_DSP_FOLDERS
+        runCatching { Os.setenv("ADSP_LIBRARY_PATH", folders.joinToString(";"), true) }
+            .onFailure { log("ADSP_LIBRARY_PATH could not be set: ${it.message}") }
+    }
 
     /** The cues of each range of [file] (in ms). [progress] gets how far the whole job is, from 0 to 1. */
     fun transcribe(file: File, ranges: List<LongRange>, progress: (Float) -> Unit): List<Cue> {
         val text = WhisperText.parse(files.file(files.vocab).readText())
         val cacheDir = File(context.cacheDir, "whisper").apply { mkdirs() }
+        npuPathSet
+        val opening = System.currentTimeMillis()
         return OrtWhisperModel(files.file(files.encoder), files.file(files.decoder), useNpu = true, cacheDir = cacheDir).use { model ->
             engine = model.engine
+            log("Whisper is ready on the ${model.engine} after ${seconds(opening)}")
+            model.npuError?.let { log("The NPU did not start: $it") }
             val whisper = Whisper(model, text)
             val total = ranges.sumOf { it.last - it.first }.coerceAtLeast(1)
             var done = 0L
             ranges.flatMap { pieces(it) }.flatMap { range ->
                 val pcm = ShortList()
+                val decoding = System.currentTimeMillis()
                 AudioDecoder.decode(file, range.first, range.last, LogMel.RATE, pcm::add)
+                log("Audio from ${clock(range.first)} to ${clock(range.last)} decoded in ${seconds(decoding)}")
                 val shorts = pcm.toArray()
                 val audio = FloatArray(shorts.size) { shorts[it] / 32768f }
                 val span = range.last - range.first
-                val cues = whisper.transcribe(audio, range.first) { part -> progress((done + span * part) / total) }
+                var windowStart = System.currentTimeMillis()
+                val cues = whisper.transcribe(audio, range.first) { part ->
+                    log("Transcript to ${clock(range.first + (span * part).toLong())} took ${seconds(windowStart)}")
+                    windowStart = System.currentTimeMillis()
+                    progress((done + span * part) / total)
+                }
                 done += span
                 cues
             }
@@ -78,3 +104,6 @@ internal fun pieces(range: LongRange): List<LongRange> =
 
 /** 10 minutes: about 30 MB of audio as floats. */
 private const val PIECE_MS = 10 * 60_000L
+
+/** The phone's own folders for NPU libraries, after the app's folder. */
+private val SYSTEM_DSP_FOLDERS = listOf("/odm/lib/rfsa/adsp", "/vendor/lib/rfsa/adsp", "/vendor/dsp/cdsp", "/system/lib/rfsa/adsp", "/dsp")

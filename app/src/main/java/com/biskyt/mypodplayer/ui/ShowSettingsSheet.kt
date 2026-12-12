@@ -111,15 +111,14 @@ private fun ShowOptionsSheet(
             ChoiceRow(listOf(PlayOrder.NEWEST_FIRST to "Newest first", PlayOrder.OLDEST_FIRST to "Oldest first"), show.playOrder, onOrder)
             Hint(
                 when (show.playOrder) {
-                    PlayOrder.NEWEST_FIRST -> "New episodes go in the queue when they come out."
-                    PlayOrder.OLDEST_FIRST ->
-                        "To catch up: the oldest unplayed episode goes in the queue. When you play it, the next one follows."
+                    PlayOrder.NEWEST_FIRST -> "The newest unplayed episodes download and go in the queue first."
+                    PlayOrder.OLDEST_FIRST -> "To catch up: the oldest unplayed episodes download and go in the queue first."
                 },
             )
 
-            SectionTitle("New episodes in the queue")
+            SectionTitle("Where episodes go in the queue")
             ChoiceRow(
-                listOf(QueueMode.NEXT to "Next", QueueMode.EARLY to "Early", QueueMode.ROTATION to "Rotation", QueueMode.OFF to "Off"),
+                listOf(QueueMode.NEXT to "Next", QueueMode.EARLY to "Early", QueueMode.ROTATION to "Rotation"),
                 show.queueMode,
             ) { mode -> save { it.copy(queueMode = mode) } }
             Hint(
@@ -130,30 +129,17 @@ private fun ShowOptionsSheet(
                         "A new episode goes in at place ${show.queuePosition}. " +
                             "If the queue has an episode of this podcast, the new one waits for the next rotation."
                     QueueMode.ROTATION -> "A new episode waits until each other podcast in the queue plays once."
-                    QueueMode.OFF -> "New episodes do not go in the queue. You add them yourself."
                 },
             )
             if (show.queueMode == QueueMode.EARLY) {
                 StepperRow("Place in the queue", show.queuePosition, 2..20) { p -> save { it.copy(queuePosition = p) } }
-            }
-            StepperRow("Most in the queue", show.maxInQueue, 0..10, label = { if (it == 0) "No limit" else "$it" }) { n ->
-                save { it.copy(maxInQueue = n) }
-            }
-            if (show.maxInQueue > 0) {
-                SwitchRow(
-                    "Newest replaces oldest",
-                    show.replaceOlder,
-                    "For news: the oldest episode leaves the queue when a new episode comes."
-                ) { on ->
-                    save { it.copy(replaceOlder = on) }
-                }
             }
 
             SectionTitle("Downloads and playback")
             SwitchRow(
                 "Keep the next episodes downloaded",
                 show.autoDownload,
-                "Episodes in the queue download first. Then the others download in the podcast's order."
+                "Each download goes in the queue. Turn this off to download this podcast's episodes only when you choose."
             ) { on ->
                 save { it.copy(autoDownload = on) }
             }

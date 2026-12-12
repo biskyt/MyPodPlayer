@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
 import com.biskyt.mypodplayer.player.PlayerConnection
 import com.biskyt.mypodplayer.ui.AppRoot
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var connection: PlayerConnection
@@ -22,6 +23,9 @@ class MainActivity : ComponentActivity() {
         connection = PlayerConnection(this)
         setContent { AppRoot(container, connection) }
         askForNotifications()
+        // A repair for data from before the one list: each download is in the queue. Only when the app opens, not
+        // each time WorkManager starts the app's process for a download or a scan.
+        if (savedInstanceState == null) container.scope.launch { container.queueAllDownloads() }
     }
 
     /**

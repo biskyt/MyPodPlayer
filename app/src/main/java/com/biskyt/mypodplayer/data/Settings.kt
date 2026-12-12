@@ -75,7 +75,8 @@ class SettingsRepository(private val context: Context) {
             skipBleep = p[Keys.skipBleep] ?: d.skipBleep,
             hidePlayed = p[Keys.hidePlayed] ?: d.hidePlayed,
             showDefaults =
-            p[Keys.showDefaults]?.let { runCatching { json.decodeFromString<ShowDefaults>(it) }.getOrNull() } ?: d.showDefaults,
+            p[Keys.showDefaults]?.let { saved -> runCatching { json.decodeFromString<ShowDefaults>(withoutOff(saved)) }.getOrNull() }
+                ?: d.showDefaults,
         )
     }
 
@@ -100,3 +101,6 @@ class SettingsRepository(private val context: Context) {
         }
     }
 }
+
+/** Saved defaults from an earlier build can have the queue mode "Off", which is gone: it is Rotation now, and the rest stays. */
+internal fun withoutOff(savedDefaults: String) = savedDefaults.replace("\"queueMode\":\"OFF\"", "\"queueMode\":\"ROTATION\"")
