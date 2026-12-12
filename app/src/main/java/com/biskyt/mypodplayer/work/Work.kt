@@ -28,6 +28,7 @@ import java.io.File
 import java.io.InputStream
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -268,11 +269,18 @@ private suspend fun copy(input: InputStream, file: File, append: Boolean = false
  */
 class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val c = applicationContext.container
-        c.db.episodes().restartRunningScans()
-        while (true) {
-            val id = c.db.episodes().nextScan() ?: return Result.success()
-            scan(c, id)
+        // Only one worker scans. Another one (such as a scan job from build 4, which WorkManager still had) ends at
+        // once: the one that runs finds its waiting scans too. Three of them scanned the same episode at once.
+        if (!running.compareAndSet(false, true)) return Result.success()
+        try {
+            val c = applicationContext.container
+            c.db.episodes().restartRunningScans()
+            while (true) {
+                val id = c.db.episodes().nextScan() ?: return Result.success()
+                scan(c, id)
+            }
+        } finally {
+            running.set(false)
         }
     }
 
@@ -310,6 +318,11 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             c.scanLog.add("Scan of \"${episode.title}\" failed: ${failure(e)}")
             c.db.episodes().setAnalysis(id, AnalysisState.FAILED, failure(e))
         }
+    }
+
+    private companion object {
+        /** True while a worker scans, in the app's process. */
+        val running = AtomicBoolean(false)
     }
 }
 

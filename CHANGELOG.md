@@ -26,7 +26,7 @@
 - "Scan all" on Up next puts every download that has no scan in the scan queue.
 - A scan that Android stopped starts again when the app opens.
 - Settings › Scan log shows what each scan did and how long it took.
-- Only one scan runs at a time, and Whisper finds the NPU's libraries.
+- Only one scan runs at a time, and Whisper runs its encoder on the NPU.
 - "Request without ad insertion" (on by default) asks for files in a way that some hosts fill with no adverts.
 - "Test ad insertion" in Podcast Settings tells you if the host inserts adverts, and if the app avoids them.
 - The app uses the word "podcast" everywhere, and its text is in plain English.

@@ -21,19 +21,19 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
     AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
 
-    /** "NPU" or "CPU": where the encoder runs. */
+    /** Where the encoder runs: "NPU", "NPU and CPU" (the NPU took most of it) or "CPU". */
     val engine: String
 
-    /** Why the NPU did not take the encoder, when it did not: ONNX Runtime's message. */
+    /** Why the NPU did not take all the encoder, when it did not: ONNX Runtime's message. */
     var npuError: String? = null
         private set
     private val encoder: OrtSession
     private val decoder: OrtSession
 
     init {
-        val npu = if (useNpu) npuEncoder(encoderFile, File(cacheDir, "whisper-encoder-npu.onnx")) else null
-        encoder = npu ?: env.createSession(encoderFile.path, cpuOptions(threads))
-        engine = if (npu != null) "NPU" else "CPU"
+        val npu = if (useNpu) npuEncoder(encoderFile, File(cacheDir, COMPILED)) else null
+        encoder = npu?.first ?: env.createSession(encoderFile.path, cpuOptions(threads))
+        engine = npu?.second ?: "CPU"
         // A decoder that cannot load must not leave the encoder's native memory behind.
         decoder = try {
             env.createSession(decoderFile.path, cpuOptions(threads))
@@ -46,29 +46,49 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
     private val pastNames = decoder.inputNames.filter { it.startsWith("past_key_values") }
 
     /**
-     * The encoder on the NPU, or null. A compiled form from an earlier run loads at once. Without one, or when it does
-     * not load (another chip or driver), the encoder is compiled again and its compiled form is kept in [compiled].
-     * ONNX Runtime refuses to write over a compiled form that is there, so a bad one is deleted first.
+     * The encoder on the NPU with where it runs, or null. A compiled form from an earlier run loads at once. Else the
+     * encoder is compiled: all of it on the NPU if it can, else the parts that the NPU can run, with the rest on the
+     * CPU. Its compiled form is kept in [compiled], and a marker file says when only a part is on the NPU. ONNX Runtime
+     * refuses to write over a compiled form that is there, so a bad one is deleted first.
      */
-    private fun npuEncoder(encoderFile: File, compiled: File): OrtSession? {
+    private fun npuEncoder(encoderFile: File, compiled: File): Pair<OrtSession, String>? {
+        val partMarker = File(compiled.path + ".part")
         if (compiled.exists()) {
-            runCatching { env.createSession(compiled.path, npuOptions(keepIn = null)) }
-                .onFailure { npuError = "The kept compiled encoder did not load: ${it.message ?: it.javaClass.simpleName}" }
-                .getOrNull()?.let { return it }
+            runCatching { env.createSession(compiled.path, npuOptions(keepIn = null, wholeOnNpu = false)) }
+                .onFailure { npuError = "The kept compiled encoder did not load: ${message(it)}" }
+                .getOrNull()?.let { return it to if (partMarker.exists()) NPU_AND_CPU else NPU }
             compiled.delete()
         }
-        return runCatching { env.createSession(encoderFile.path, npuOptions(keepIn = compiled)) }
-            // A new compile that works clears the kept form's error: the NPU runs.
-            .onSuccess { npuError = null }
-            .onFailure {
-                compiled.delete()
-                npuError = it.message ?: it.javaClass.simpleName
+        partMarker.delete()
+        for (whole in listOf(true, false)) {
+            val session = runCatching { env.createSession(encoderFile.path, npuOptions(keepIn = compiled, wholeOnNpu = whole)) }
+                .onFailure {
+                    compiled.delete()
+                    npuError = message(it)
+                }
+                .getOrNull() ?: continue
+            if (!compiled.exists()) {
+                // No compiled form: the NPU took no part, and the session runs on the CPU with no XNNPACK.
+                session.close()
+                npuError = "The NPU took no part of the encoder"
+                return null
             }
-            .getOrNull()
+            if (whole) npuError = null else partMarker.createNewFile()
+            return session to if (whole) NPU else NPU_AND_CPU
+        }
+        return null
     }
 
-    /** QNN on the NPU. With [keepIn], ONNX Runtime keeps the compiled form there. */
-    private fun npuOptions(keepIn: File?) = OrtSession.SessionOptions().apply {
+    /**
+     * QNN on the NPU. The input's sizes are fixed (1 x 80 x 3000), so that ONNX Runtime can fold the steps that read
+     * sizes: the NPU runs only graphs with fixed sizes. With [keepIn], ONNX Runtime keeps the compiled form there.
+     * [wholeOnNpu] refuses a session where any part would run on the CPU.
+     */
+    private fun npuOptions(keepIn: File?, wholeOnNpu: Boolean) = OrtSession.SessionOptions().apply {
+        // The same sizes as the input tensor that [start] makes.
+        setSymbolicDimensionValue("batch_size", INPUT_SHAPE[0])
+        setSymbolicDimensionValue("feature_size", INPUT_SHAPE[1])
+        setSymbolicDimensionValue("encoder_sequence_length", INPUT_SHAPE[2])
         addQnn(
             mapOf(
                 "backend_path" to "libQnnHtp.so",
@@ -82,9 +102,10 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
             addConfigEntry("ep.context_enable", "1")
             addConfigEntry("ep.context_file_path", it.path)
         }
-        // A node that the NPU cannot run must not go to the CPU in secret: then the CPU session is used, and says so.
-        addConfigEntry("session.disable_cpu_ep_fallback", "1")
+        if (wholeOnNpu) addConfigEntry("session.disable_cpu_ep_fallback", "1")
     }
+
+    private fun message(e: Throwable) = e.message ?: e.javaClass.simpleName
 
     private fun cpuOptions(threads: Int) = OrtSession.SessionOptions().apply {
         setIntraOpNumThreads(threads)
@@ -95,7 +116,7 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
         val hidden = OnnxTensor.createTensor(
             env,
             FloatBuffer.wrap(features),
-            longArrayOf(1, LogMel.BANDS.toLong(), LogMel.FRAMES.toLong()),
+            INPUT_SHAPE,
         ).use { input -> encoder.run(mapOf("input_features" to input)) }
         return Decoding(hidden)
     }
@@ -152,6 +173,13 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
     }
 
     private companion object {
+        const val COMPILED = "whisper-encoder-npu.onnx"
+        const val NPU = "NPU"
+        const val NPU_AND_CPU = "NPU and CPU"
+
+        /** The encoder's input: one window of [LogMel.BANDS] by [LogMel.FRAMES]. */
+        val INPUT_SHAPE = longArrayOf(1, LogMel.BANDS.toLong(), LogMel.FRAMES.toLong())
+
         const val HEADS = 8L
         const val HEAD_SIZE = 64L
     }

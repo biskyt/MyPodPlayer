@@ -118,8 +118,8 @@ class PlaybackService : MediaSessionService() {
 
     /**
      * The app's screen, for a tap on the player's notification, the lock screen or Samsung's Now Bar. Without this tap
-     * action, the owner's Fold 6 showed the controls in the notification panel, but no Now Bar card. That this was the
-     * cause is not tested on the phone yet.
+     * action, the owner's Fold 6 showed the controls in the notification panel, but no Now Bar card. With it, the Now
+     * Bar shows the player.
      */
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         this,
