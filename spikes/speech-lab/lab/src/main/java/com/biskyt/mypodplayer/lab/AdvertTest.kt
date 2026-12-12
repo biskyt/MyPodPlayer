@@ -14,7 +14,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * The advert test: whole episodes of five shows, two of each, as a podcast app downloads them (with the adverts that
+ * The advert test: whole episodes of eight shows on six hosts (two of each of the owner's five shows), as a podcast app downloads them (with the adverts that
  * the host puts in). For each: the reference adverts from a second download, YAMNet on each second, Qualcomm's
  * Whisper-Base on the NPU, and MiniLM on each 30 s part. The report has each part's text, so that the adverts can also
  * be marked by hand where the two downloads are the same.
@@ -27,7 +27,7 @@ class AdvertTest(
     private val summary: MutableList<String>,
     private val prepareNpu: () -> Unit,
 ) {
-    class Show(val name: String, val feed: String)
+    class Show(val name: String, val feed: String, val host: String, val episodes: Int = 2)
 
     private class Count(var hit: Int = 0, var falseAd: Int = 0, var missed: Int = 0, var show: Int = 0) {
         fun add(o: Count) {
@@ -77,12 +77,13 @@ class AdvertTest(
             val url = URL.find(enclosure.value)?.groupValues?.get(1)?.replace("&amp;", "&") ?: return@mapNotNull null
             val bytes = LENGTH.find(enclosure.value)?.groupValues?.get(1)?.toLongOrNull() ?: 0
             (title to url).takeIf { bytes == 0L || bytes > MIN_BYTES }
-        }.take(EPISODES).toList()
+        }.take(show.episodes).toList()
     }
 
     private fun episode(show: Show, title: String, url: String, whisper: Whisper, yamnet: Yamnet, text: TextAdverts): Count? {
         line("")
-        line("== ${show.name} · $title")
+        line("== ${show.name} (${show.host}) · $title")
+        line("Audio: $url")
         val a = File(context.cacheDir, "episode-a.mp3")
         val b = File(context.cacheDir, "episode-b.mp3")
         try {
@@ -171,13 +172,16 @@ class AdvertTest(
 
     companion object {
         val SHOWS = listOf(
-            Show("Off Menu", "https://feeds.acast.com/public/shows/b19ac1f5-6adf-4c8b-aa1a-2af2160f99e4"),
-            Show("Wolf & Owl", "https://feeds.megaphone.fm/GLT9487939818"),
-            Show("No Such Thing As A Fish", "https://audioboom.com/channels/2399216.rss"),
-            Show("The Romesh Ranganathan Show", "https://feeds.megaphone.fm/romesh"),
-            Show("David Tennant Does a Podcast With…", "https://rss.pdrl.fm/b405b3/feeds.megaphone.fm/davidtennant"),
+            Show("Off Menu", "https://feeds.acast.com/public/shows/b19ac1f5-6adf-4c8b-aa1a-2af2160f99e4", "Acast"),
+            Show("Wolf & Owl", "https://feeds.megaphone.fm/GLT9487939818", "Megaphone"),
+            Show("No Such Thing As A Fish", "https://audioboom.com/channels/2399216.rss", "Audioboom"),
+            Show("The Romesh Ranganathan Show", "https://feeds.megaphone.fm/romesh", "Megaphone"),
+            Show("David Tennant Does a Podcast With…", "https://rss.pdrl.fm/b405b3/feeds.megaphone.fm/davidtennant", "Megaphone"),
+            // One episode each from other hosts, so that the test is not mostly Megaphone.
+            Show("SmartLess", "https://feeds.simplecast.com/hNaFxXpO", "Simplecast", episodes = 1),
+            Show("The News Agents", "https://feeds.captivate.fm/the-news-agents/", "Captivate", episodes = 1),
+            Show("Stuff You Should Know", "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/a91018a4-ea4f-4130-bf55-ae270180c327/44710ecc-10bb-48d1-93c7-ae270180c33e/podcast.rss", "Omny", episodes = 1),
         )
-        const val EPISODES = 2
         const val MIN_BYTES = 20L shl 20
         const val PIECE_MS = 10 * 60_000L
         const val TRUTH_S = 15

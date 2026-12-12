@@ -28,12 +28,12 @@ class MainActivity : Activity() {
         val text = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(24, 24, 24, 24) }
         val scroll = ScrollView(this).apply { addView(text) }
         val run = Button(this).apply { this.text = "Run all tests" }
-        val adverts = Button(this).apply { this.text = "Advert test: 10 whole episodes (about an hour)" }
+        val adverts = Button(this).apply { this.text = "Advert test: 13 whole episodes on 6 hosts (over an hour)" }
         val share = Button(this).apply { this.text = "Share the report"; isEnabled = false }
         adverts.setOnClickListener {
             run.isEnabled = false
             adverts.isEnabled = false
-            text.text = "Keep this screen open, on Wi-Fi. It downloads each episode twice (about 2 GB in all) and deletes each after its test.\n"
+            text.text = "Keep this screen open, on Wi-Fi. It downloads each episode twice (about 2.5 GB in all) and deletes each after its test.\n"
             Thread {
                 val file = Lab(this) { line -> runOnUiThread { text.append(line + "\n"); scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) } } }.runAdverts()
                 runOnUiThread {
