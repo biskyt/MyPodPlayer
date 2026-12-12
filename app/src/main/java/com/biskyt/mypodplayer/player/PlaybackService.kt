@@ -1,6 +1,8 @@
 package com.biskyt.mypodplayer.player
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.core.content.edit
@@ -19,6 +21,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.biskyt.mypodplayer.AppContainer
+import com.biskyt.mypodplayer.MainActivity
 import com.biskyt.mypodplayer.PodApp
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.core.ads.SegmentKind
@@ -57,7 +60,10 @@ val MediaItem.episodeId: Long? get() = mediaId.toLongOrNull()
 class PlaybackService : MediaSessionService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var exo: ExoPlayer
-    private var session: MediaSession? = null
+
+    /** The player's session. Tests read it. */
+    internal var session: MediaSession? = null
+        private set
     private var watch: Job? = null
     private var follow: Job? = null
     private var current: EpisodeEntity? = null
@@ -107,8 +113,20 @@ class PlaybackService : MediaSessionService() {
                 bleep = s.skipBleep
             }
         }
-        session = MediaSession.Builder(this, SkipPlayer()).setCallback(Callback()).build()
+        session = MediaSession.Builder(this, SkipPlayer()).setCallback(Callback()).setSessionActivity(openApp()).build()
     }
+
+    /**
+     * The app's screen, for a tap on the player's notification, the lock screen or Samsung's Now Bar. Without this tap
+     * action, the owner's Fold 6 showed the controls in the notification panel, but no Now Bar card. That this was the
+     * cause is not tested on the phone yet.
+     */
+    private fun openApp(): PendingIntent = PendingIntent.getActivity(
+        this,
+        0,
+        Intent(this, MainActivity::class.java),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
 
     /** The player that the session gives to controllers: its skips use the times in the settings. */
     private inner class SkipPlayer : ForwardingPlayer(exo) {
@@ -123,7 +141,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
-    override fun onTaskRemoved(rootIntent: android.content.Intent?) {
+    override fun onTaskRemoved(rootIntent: Intent?) {
         if (!exo.playWhenReady || exo.mediaItemCount == 0) stopSelf()
     }
 

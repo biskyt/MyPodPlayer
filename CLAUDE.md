@@ -30,7 +30,7 @@ See also:
 5. Commit, push to the working branch and open a PR to `main` when the owner asks for one. CI runs on pull requests only.
 
 ## Product decisions from the owner (2026-12-12)
-- **Media controls:** the player is a Media3 `MediaSessionService` with its media notification. Samsung's Now Bar and the lock screen read these (the owner asked for the Now Bar, 2026-12-12; not tested on the phone yet).
+- **Media controls:** the player is a Media3 `MediaSessionService` with its media notification. Samsung's Now Bar and the lock screen read these (the owner asked for the Now Bar, 2026-12-12). The session must have a session activity (`openApp`): without it, the Fold 6 showed the controls in the notification panel but no Now Bar card. That this was the cause is not tested on the phone yet.
 - **Phone first:** the owner listens on a Galaxy Z Fold 6. The cover screen uses tabs at the bottom. The open screen uses a side rail, and from 700 dp it has two panes (see **The Fold 6 layout**).
 - **A fair queue** (`core/queue/QueuePlanner.kt`). The owner needs one to two weeks to play one episode of each show. So new episodes of one show must never fill the top of the queue.
   - An episode's round is the number of episodes of its own show before it in the queue. A new episode goes into the round after its show's last queued episode, and never before an episode of an earlier round.
