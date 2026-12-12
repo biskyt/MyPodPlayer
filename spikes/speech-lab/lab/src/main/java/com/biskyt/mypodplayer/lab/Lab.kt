@@ -36,6 +36,9 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
     /** Each transcript made in this run, for Gemini Nano's check. */
     private val transcripts = linkedMapOf<String, List<Cue>>()
 
+    /** YAMNet's music parts, for the text model's check. */
+    private var music: List<Segment> = emptyList()
+
     private fun line(text: String) {
         report.append(text).append('\n')
         log(text)
@@ -119,7 +122,48 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
                 summary += "${model.label}: failed (${e.message?.take(REASON)})"
             }
         }
+        textAdverts(truth)
         geminiNano(truth)
+    }
+
+    /** The text model on each transcript: alone, and with YAMNet's music marks. */
+    private fun textAdverts(truth: List<Segment>) {
+        section("Text model (MiniLM): is each 30 s part nearer to example adverts or to example show talk?")
+        try {
+            val dir = File(context.filesDir, "models/minilm").apply { mkdirs() }
+            val model = File(dir, "model_quantized.onnx")
+            val vocab = File(dir, "vocab.txt")
+            if (model.length() < MINILM_BYTES) downloads.download("$MINILM/onnx/model_quantized.onnx", model)
+            if (vocab.length() < VOCAB_BYTES) downloads.download("$MINILM/vocab.txt", vocab)
+            val examples = { name: String -> context.assets.open(name).bufferedReader().readLines().filter { it.isNotBlank() } }
+            val (classifier, readyCost) = measure.run { TextAdverts(model, vocab, examples("advert-examples.txt"), examples("show-examples.txt")) }
+            line("Ready (with the examples' vectors) in: $readyCost")
+            classifier.use { c ->
+                for ((label, cues) in transcripts) {
+                    line("")
+                    line("From $label's transcript (the number: how much nearer to the adverts; an advert from ${TextAdverts.AD_MARGIN}):")
+                    val (parts, cost) = measure.run { c.parts(cues) }
+                    val musicMs = { p: TextAdverts.Part -> music.sumOf { m -> (minOf(m.endMs, p.endMs) - maxOf(m.startMs, p.startMs)).coerceAtLeast(0) } }
+                    val alone = parts.filter { it.margin >= TextAdverts.AD_MARGIN }
+                    val withMusic = parts.filter {
+                        it.margin >= TextAdverts.AD_MARGIN || (it.margin >= TextAdverts.AD_MARGIN_WITH_MUSIC && musicMs(it) >= TextAdverts.MUSIC_MS)
+                    }
+                    parts.forEach { p ->
+                        val mark = if (p in withMusic) "ADVERT" else "show  "
+                        line("%s %+.3f %s%s · %s".format(time(p.startMs), p.margin, mark, if (musicMs(p) >= TextAdverts.MUSIC_MS) " ♪" else "  ", p.text.take(SHOWN_TEXT)))
+                    }
+                    val textScore = SoundAnalysis.score(alone.map(TextAdverts::segment), truth)
+                    val bothScore = SoundAnalysis.score(withMusic.map(TextAdverts::segment), truth)
+                    line("Text alone: $textScore")
+                    line("Text and music: $bothScore")
+                    line("Cost: $cost")
+                    summary += "MiniLM on $label's transcript: text alone $textScore; with music $bothScore · $cost"
+                }
+            }
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            line("Failed: ${e.javaClass.simpleName}: ${e.message}")
+            summary += "MiniLM: failed (${e.message?.take(REASON)})"
+        }
     }
 
     private fun geminiNano(truth: List<Segment>) {
@@ -148,6 +192,7 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
             val model = File(context.filesDir, "models/yamnet.tflite")
             if (model.length() < YAMNET_BYTES) downloads.download(YAMNET, model.apply { parentFile?.mkdirs() })
             val (result, cost) = measure.run { Yamnet(model).run(pcm) }
+            music = result.parts
             line("Each mark is about 1 s. M: music and speech, m: music, s: speech, .: other")
             line(result.timeline)
             result.parts.forEach { line("Music part ${time(it.startMs)} to ${time(it.endMs)}") }
@@ -238,7 +283,7 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
             else -> OrtWhisperModel(
                 File(dir, "encoder_model.onnx"),
                 File(dir, "decoder_model_merged_int8.onnx"),
-                useNpu = true,
+                useNpu = false, // made for the CPU: on the NPU, base.en gave only repeated words
                 cacheDir = File(context.cacheDir, "compiled").apply { mkdirs() },
                 qnnOptions = qnn,
             ).also { m -> line("Encoder on the ${m.engine}" + (m.npuError?.let { ": $it" } ?: "")) }
@@ -290,6 +335,10 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
         const val YAMNET = "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite"
         const val YAMNET_BYTES = 4_126_810L
         const val RECOGNISER_LIMIT_MS = 6 * 60_000L
+        const val MINILM = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/751bff37182d3f1213fa05d7196b954e230abad9"
+        const val MINILM_BYTES = 22_972_370L
+        const val VOCAB_BYTES = 231_508L
+        const val SHOWN_TEXT = 70
 
         /** About 8 minutes: the adverts at the start of the episode and some of the show. */
         const val CLIP_BYTES = 12L shl 20

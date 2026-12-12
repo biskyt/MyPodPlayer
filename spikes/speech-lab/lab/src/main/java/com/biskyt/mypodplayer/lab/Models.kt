@@ -10,8 +10,8 @@ data class Part(val name: String, val url: String, val bytes: Long, val unpacked
 
 /** The speech models of the test, each with its files at a fixed version (as in the app). */
 enum class Model(val label: String, val parts: List<Part>) {
-    WHISPER_BASE_EN("Whisper base.en (CPU, encoder on NPU if it can)", whisper(HF_BASE_EN, 82_468_078, 53_692_803)),
-    WHISPER_TINY_EN("Whisper tiny.en (CPU, encoder on NPU if it can)", whisper(HF_TINY_EN, 32_904_992, 30_718_858)),
+    WHISPER_BASE_EN("Whisper base.en (CPU)", whisper(HF_BASE_EN, 82_468_078, 53_692_803)),
+    WHISPER_TINY_EN("Whisper tiny.en (CPU)", whisper(HF_TINY_EN, 32_904_992, 30_718_858)),
     QUALCOMM_BASE("Qualcomm Whisper-Base (NPU)", qualcomm("whisper_base", 180_643_085, 1_556, 49_459_200, 4_483, 151_855_104)),
     QUALCOMM_TINY("Qualcomm Whisper-Tiny (NPU)", qualcomm("whisper_tiny", 105_721_734, 1_136, 19_869_696, 3_163, 97_161_216)),
     WAV2VEC2(
