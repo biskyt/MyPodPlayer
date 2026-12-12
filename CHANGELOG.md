@@ -24,6 +24,7 @@
 - Up next is the one list: each download is in it, with its download and scan state.
 - Filters on Up next show the episodes that download or wait for a scan.
 - "Scan all" on Up next puts every download that has no scan in the scan queue.
+- "Stop scans" on Up next stops every scan; you can then scan one episode.
 - A scan that Android stopped starts again when the app opens.
 - Settings › Scan log shows what each scan did and how long it took.
 - Only one scan runs at a time, and Whisper runs its encoder on the NPU.

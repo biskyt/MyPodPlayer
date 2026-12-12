@@ -124,6 +124,7 @@ fun QueueScreen(container: AppContainer, connection: PlayerConnection, actionsFo
             scrollBehavior = scroll,
         )
         if (rows.isNotEmpty()) {
+            val scanning = rows.count(QueueFilter.SCANNING.keep)
             Row(
                 Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -154,6 +155,17 @@ fun QueueScreen(container: AppContainer, connection: PlayerConnection, actionsFo
                     },
                     label = { Text("Scan all") },
                 )
+                if (scanning > 0) {
+                    AssistChip(
+                        onClick = {
+                            scope.launch {
+                                container.stopAllScans()
+                                message("Scans stopped. To scan one episode, choose Scan for adverts now in its menu")
+                            }
+                        },
+                        label = { Text("Stop scans") },
+                    )
+                }
             }
         }
         val shown = remember(rows, filter) { rows.filter(filter.keep) }

@@ -69,6 +69,9 @@ class Jobs(private val context: Context) {
         work.enqueueUniqueWork(SCANS, ExistingWorkPolicy.KEEP, request)
     }
 
+    /** Stops every scan job: the one that waits or runs, and older ones. WorkManager tags each with the worker's class. */
+    fun stopScans() = work.cancelAllWorkByTag(AnalysisWorker::class.java.name)
+
     /**
      * The daily check at [time]. [changed] true starts the schedule again from the new time. Otherwise a schedule that
      * is already there stays, so that opening the app does not move it.
@@ -311,7 +314,8 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val kept = episode.segments.filter { it.source == SegmentSource.USER }
             c.db.episodes().setSegments(id, Segments.merge(outcome.segments + kept), outcome.notes.joinToString("\n").ifEmpty { null })
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { c.db.episodes().setAnalysis(id, AnalysisState.WAITING, null) }
+            // The scan waits again, unless the user stopped all scans (then it is not RUNNING any more).
+            withContext(NonCancellable) { c.db.episodes().scanWaitsAgain(id) }
             throw e
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             Log.w("AnalysisWorker", "Scan of episode $id failed", e)

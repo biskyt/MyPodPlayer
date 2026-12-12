@@ -96,6 +96,21 @@ class QueueAndFilesTest {
     }
 
     @Test
+    fun stopScansSetsWaitingAndRunningScansBackAndKeepsFinishedOnes() = runBlocking {
+        val db = container.db
+        val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val ids = db.episodes().insertAll((1..3).map { episode(show, it) })
+        ids.forEach { db.episodes().setDownloaded(it, 1, "/x/$it.mp3") }
+        db.episodes().setSegments(ids[0], emptyList(), null)
+        db.episodes().setAnalysis(ids[1], AnalysisState.RUNNING, null)
+        db.episodes().setAnalysis(ids[2], AnalysisState.WAITING, null)
+        container.stopAllScans()
+        // The stopped worker then writes its state: it must not undo the stop.
+        db.episodes().scanWaitsAgain(ids[1])
+        assertEquals(listOf(AnalysisState.DONE, AnalysisState.NONE, AnalysisState.NONE), ids.map { db.episodes().get(it)!!.analysis })
+    }
+
+    @Test
     fun savedDefaultsWithOffKeepTheirOtherSettings() {
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
         val saved = """{"playOrder":"OLDEST_FIRST","queueMode":"OFF","keepDownloads":7}"""

@@ -167,6 +167,15 @@ class AppContainer(
     }
 
     /**
+     * Stops the scan that runs and every scan that waits, older scan jobs too. Their episodes go back to "not scanned".
+     * The user can then scan one episode (its menu's "Scan for adverts now").
+     */
+    suspend fun stopAllScans() {
+        jobs.stopScans()
+        db.episodes().stopAllScans()
+    }
+
+    /**
      * Starts again the checks and downloads that Android stopped (the charger went, Wi-Fi went, or its time limit
      * passed). With scans that wait or run, the scan worker starts if it does not wait or run already: so no scan is
      * left with no worker. Work that still waits or runs is kept.

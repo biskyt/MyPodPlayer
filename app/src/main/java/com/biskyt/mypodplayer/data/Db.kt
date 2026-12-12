@@ -320,6 +320,14 @@ interface EpisodeDao {
     @Query("UPDATE episode SET analysis = 'WAITING', analysisProgress = 0 WHERE analysis = 'RUNNING'")
     suspend fun restartRunningScans()
 
+    /** A scan that Android stopped waits again. Only while it runs: a stop of all scans by the user must stay. */
+    @Query("UPDATE episode SET analysis = 'WAITING', analysisProgress = 0 WHERE id = :id AND analysis = 'RUNNING'")
+    suspend fun scanWaitsAgain(id: Long)
+
+    /** Every scan that waits or runs goes back to "not scanned". Finished scans keep their results. */
+    @Query("UPDATE episode SET analysis = 'NONE', analysisNote = NULL, analysisProgress = 0 WHERE analysis IN ('WAITING', 'RUNNING')")
+    suspend fun stopAllScans()
+
     /** A download that goes takes its waiting scan with it. */
     @Query(
         "UPDATE episode SET analysis = 'NONE', analysisNote = NULL, analysisProgress = 0 WHERE id = :id AND analysis IN ('WAITING', 'RUNNING')"
