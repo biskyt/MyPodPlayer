@@ -11,6 +11,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
 
 /** One button runs every test; the log shows as it goes; Share sends the report file. */
@@ -53,8 +55,14 @@ class MainActivity : Activity() {
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             startActivity(Intent.createChooser(send, "Share the report"))
         }
+        // Android 15 and later draw the app under the system bars: keep the buttons clear of them.
         setContentView(
             LinearLayout(this).apply {
+                ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
+                    val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                    insets
+                }
                 orientation = LinearLayout.VERTICAL
                 addView(run)
                 addView(share)
