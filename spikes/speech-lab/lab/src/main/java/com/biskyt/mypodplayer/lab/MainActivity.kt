@@ -2,10 +2,10 @@ package com.biskyt.mypodplayer.lab
 
 import android.Manifest
 import android.app.Activity
-import android.content.pm.PackageManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -13,59 +13,30 @@ import android.widget.TextView
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import java.io.File
 
-/** One button runs every test; the log shows as it goes; Share sends the report file. */
+/**
+ * Two buttons start a test in [LabService], which goes on with the screen off. The log shows while this screen is open,
+ * and Share sends the report file when the test ends.
+ */
 class MainActivity : Activity() {
-    private var report: File? = null
-    private var start: () -> Unit = {}
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) = start()
+    private lateinit var text: TextView
+    private lateinit var scroll: ScrollView
+    private lateinit var buttons: List<Button>
+    private lateinit var share: Button
+    private var pending: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val text = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(24, 24, 24, 24) }
-        val scroll = ScrollView(this).apply { addView(text) }
+        text = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(24, 24, 24, 24) }
+        scroll = ScrollView(this).apply { addView(text) }
         val run = Button(this).apply { this.text = "Run all tests" }
         val adverts = Button(this).apply { this.text = "Advert test: 13 whole episodes on 6 hosts (over an hour)" }
-        val share = Button(this).apply { this.text = "Share the report"; isEnabled = false }
-        adverts.setOnClickListener {
-            run.isEnabled = false
-            adverts.isEnabled = false
-            text.text = "Keep this screen open, on Wi-Fi. It downloads each episode twice (about 2.5 GB in all) and deletes each after its test.\n"
-            Thread {
-                val file = Lab(this) { line -> runOnUiThread { text.append(line + "\n"); scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) } } }.runAdverts()
-                runOnUiThread {
-                    report = file
-                    share.isEnabled = true
-                    run.isEnabled = true
-                    adverts.isEnabled = true
-                }
-            }.start()
-        }
-        start = {
-            run.isEnabled = false
-            text.text = "Unplug the phone for the battery figures. Keep this screen open: the tests take several minutes.\n"
-            Thread {
-                val file = Lab(this) { line -> runOnUiThread { text.append(line + "\n"); scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) } } }.run()
-                runOnUiThread {
-                    report = file
-                    share.isEnabled = true
-                    run.isEnabled = true
-                }
-            }.start()
-        }
-        run.setOnClickListener {
-            // Android's recogniser asks for the microphone permission, also when it reads a file.
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                start()
-            } else {
-                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-            }
-        }
+        share = Button(this).apply { this.text = "Share the report" }
+        buttons = listOf(run, adverts)
+        run.setOnClickListener { begin(LabService.ALL) }
+        adverts.setOnClickListener { begin(LabService.ADVERTS) }
         share.setOnClickListener {
-            val file = report ?: return@setOnClickListener
+            val file = LabService.report ?: return@setOnClickListener
             val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             startActivity(Intent.createChooser(send, "Share the report"))
@@ -79,11 +50,61 @@ class MainActivity : Activity() {
                     insets
                 }
                 orientation = LinearLayout.VERTICAL
-                addView(run)
-                addView(adverts)
+                buttons.forEach(::addView)
                 addView(share)
                 addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             },
         )
+    }
+
+    override fun onStart() {
+        super.onStart()
+        text.text = synchronized(LabService.log) { LabService.log.toString() }.ifEmpty {
+            "The tests go on with the screen off or with another app open. A notification shows while one runs.\n" +
+                "Stay on Wi-Fi. The advert test downloads about 2.5 GB.\n"
+        }
+        LabService.listener = { line -> runOnUiThread { if (line.isEmpty()) refresh() else append(line) } }
+        refresh()
+    }
+
+    override fun onStop() {
+        LabService.listener = null
+        super.onStop()
+    }
+
+    private fun append(line: String) {
+        text.append(line + "\n")
+        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
+    private fun refresh() {
+        buttons.forEach { it.isEnabled = !LabService.running }
+        share.isEnabled = !LabService.running && LabService.report != null
+    }
+
+    /** Asks for the notification permission, and for the microphone (Android's recogniser needs it, also for a file). */
+    private fun begin(action: String) {
+        val wanted = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (action == LabService.ALL) add(Manifest.permission.RECORD_AUDIO)
+        }.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isEmpty()) {
+            go(action)
+        } else {
+            pending = action
+            requestPermissions(wanted.toTypedArray(), 1)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        pending?.let(::go)
+        pending = null
+    }
+
+    private fun go(action: String) {
+        text.text = ""
+        LabService.start(this, action)
+        buttons.forEach { it.isEnabled = false }
+        share.isEnabled = false
     }
 }
