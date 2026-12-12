@@ -1,6 +1,8 @@
 package com.biskyt.mypodplayer.lab
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
@@ -14,6 +16,9 @@ import java.io.File
 /** One button runs every test; the log shows as it goes; Share sends the report file. */
 class MainActivity : Activity() {
     private var report: File? = null
+    private var start: () -> Unit = {}
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) = start()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,7 +27,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(text) }
         val run = Button(this).apply { this.text = "Run all tests" }
         val share = Button(this).apply { this.text = "Share the report"; isEnabled = false }
-        run.setOnClickListener {
+        start = {
             run.isEnabled = false
             text.text = "Unplug the phone for the battery figures. Keep this screen open: the tests take several minutes.\n"
             Thread {
@@ -33,6 +38,14 @@ class MainActivity : Activity() {
                     run.isEnabled = true
                 }
             }.start()
+        }
+        run.setOnClickListener {
+            // Android's recogniser asks for the microphone permission, also when it reads a file.
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                start()
+            } else {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            }
         }
         share.setOnClickListener {
             val file = report ?: return@setOnClickListener

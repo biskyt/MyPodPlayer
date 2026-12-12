@@ -40,4 +40,5 @@ dependencies {
     implementation(libs.onnxruntime.android.qnn)
     implementation(libs.okhttp)
     implementation(libs.core.ktx)
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 }

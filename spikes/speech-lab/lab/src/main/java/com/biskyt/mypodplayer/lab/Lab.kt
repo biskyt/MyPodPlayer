@@ -90,6 +90,10 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
         line("Score: ${SoundAnalysis.score(sound, truth)}. Cost: $soundCost")
         summary += "Sound analysis: ${SoundAnalysis.score(sound, truth)} · $soundCost"
 
+        yamnet(pcm, truth)
+        repeats(pcm, truth)
+        recogniser(pcm, truth, audioMs)
+
         val setup = npuCheck()
         var baseWords: Set<String>? = null
         for (model in Model.entries.filter { downloads.ready(it) }) {
@@ -110,6 +114,72 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
                 npuLines().forEach { line("System log: $it") }
                 summary += "${model.label}: failed (${e.message?.take(REASON)})"
             }
+        }
+    }
+
+    private fun yamnet(pcm: FloatArray, truth: List<Segment>) {
+        section("YAMNet (sound classes: music, speech) on each second")
+        try {
+            val model = File(context.filesDir, "models/yamnet.tflite")
+            if (model.length() < YAMNET_BYTES) downloads.download(YAMNET, model.apply { parentFile?.mkdirs() })
+            val (result, cost) = measure.run { Yamnet(model).run(pcm) }
+            line("Each mark is about 1 s. M: music and speech, m: music, s: speech, .: other")
+            line(result.timeline)
+            result.parts.forEach { line("Music part ${time(it.startMs)} to ${time(it.endMs)}") }
+            line("Score: ${SoundAnalysis.score(result.parts, truth)}. Cost: $cost")
+            summary += "YAMNet music parts: ${SoundAnalysis.score(result.parts, truth)} · $cost"
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            line("Failed: ${e.javaClass.simpleName}: ${e.message}")
+            summary += "YAMNet: failed (${e.message?.take(REASON)})"
+        }
+    }
+
+    /** A second episode of the same show, downloaded now: the adverts put in today can be the same in both. */
+    private fun repeats(pcm: FloatArray, truth: List<Segment>) {
+        section("Repeats: audio that plays in this episode and another of the same show")
+        try {
+            val other = File(context.cacheDir, "other-episode.mp3")
+            if (other.length() < CLIP_BYTES) {
+                val feed = File(context.cacheDir, "feed.xml")
+                downloads.download(FEED, feed)
+                val url = Regex("<enclosure url=\"([^\"]+)\"").findAll(feed.readText()).map { it.groupValues[1].replace("&amp;", "&") }
+                    .first { !it.contains(EPISODE_ID) }
+                line("Other episode: $url")
+                downloads.download(url, other, bytes = CLIP_BYTES)
+            }
+            val (found, cost) = measure.run {
+                val shorts = ShortList()
+                AudioDecoder.decode(other, 0, CLIP_MS, LogMel.RATE, shorts::add)
+                val b = shorts.toArray().let { s -> FloatArray(s.size) { s[it] / 32768f } }
+                Repeats.find(pcm, b)
+            }
+            found.forEach { line("Repeat ${time(it.a.startMs)} to ${time(it.a.endMs)} (other episode at ${time(it.bStartMs)})") }
+            val parts = found.map { it.a }
+            line("Score: ${SoundAnalysis.score(parts, truth)}. Cost (with the other episode's decode): $cost")
+            summary += "Repeats in another episode: ${SoundAnalysis.score(parts, truth)} · $cost"
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            line("Failed: ${e.javaClass.simpleName}: ${e.message}")
+            summary += "Repeats: failed (${e.message?.take(REASON)})"
+        }
+    }
+
+    private fun recogniser(pcm: FloatArray, truth: List<Segment>, audioMs: Long) {
+        section("Android's on-device speech recogniser")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            line("Needs Android 13 or later")
+            return
+        }
+        try {
+            val (cues, cost) = measure.run { OnDeviceRecogniser(context, ::line).transcribe(pcm, RECOGNISER_LIMIT_MS) }
+            val heardMs = cues.lastOrNull()?.endMs ?: 0
+            val sponsors = SponsorFinder.find(cues)
+            sponsors.forEach { line("Sponsor or advert words ${time(it.startMs)} to ${time(it.endMs)}") }
+            val speed = "%.1fx real time".format(heardMs.toDouble() / cost.wallMs)
+            line("Cost: $cost ($speed). This app's CPU and memory only: the recogniser runs in another app. The battery figure has both.")
+            summary += "On-device recogniser (${heardMs / 1000} of ${audioMs / 1000} s): $speed · ${SoundAnalysis.score(sponsors, truth)} · $cost"
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            line("Failed: ${e.javaClass.simpleName}: ${e.message}")
+            summary += "On-device recogniser: failed (${e.message?.take(REASON)})"
         }
     }
 
@@ -187,7 +257,12 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
     private fun chip() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else Build.HARDWARE
 
     private companion object {
-        const val AUDIO = "https://sphinx.acast.com/p/open/s/65f88431cb784e0016bfade9/e/69b2f5ec6250eadca2d708c8/media.mp3"
+        const val EPISODE_ID = "69b2f5ec6250eadca2d708c8"
+        const val AUDIO = "https://sphinx.acast.com/p/open/s/65f88431cb784e0016bfade9/e/$EPISODE_ID/media.mp3"
+        const val FEED = "https://feeds.acast.com/public/shows/65f88431cb784e0016bfade9"
+        const val YAMNET = "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite"
+        const val YAMNET_BYTES = 4_126_810L
+        const val RECOGNISER_LIMIT_MS = 6 * 60_000L
 
         /** About 8 minutes: the adverts at the start of the episode and some of the show. */
         const val CLIP_BYTES = 12L shl 20
