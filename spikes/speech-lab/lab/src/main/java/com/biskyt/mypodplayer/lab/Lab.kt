@@ -130,13 +130,7 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
     private fun textAdverts(truth: List<Segment>) {
         section("Text model (MiniLM): is each 30 s part nearer to example adverts or to example show talk?")
         try {
-            val dir = File(context.filesDir, "models/minilm").apply { mkdirs() }
-            val model = File(dir, "model_quantized.onnx")
-            val vocab = File(dir, "vocab.txt")
-            if (model.length() < MINILM_BYTES) downloads.download("$MINILM/onnx/model_quantized.onnx", model)
-            if (vocab.length() < VOCAB_BYTES) downloads.download("$MINILM/vocab.txt", vocab)
-            val examples = { name: String -> context.assets.open(name).bufferedReader().readLines().filter { it.isNotBlank() } }
-            val (classifier, readyCost) = measure.run { TextAdverts(model, vocab, examples("advert-examples.txt"), examples("show-examples.txt")) }
+            val (classifier, readyCost) = measure.run { textModel() }
             line("Ready (with the examples' vectors) in: $readyCost")
             classifier.use { c ->
                 for ((label, cues) in transcripts) {
@@ -186,12 +180,48 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
         }
     }
 
+    private fun textModel(): TextAdverts {
+        val dir = File(context.filesDir, "models/minilm").apply { mkdirs() }
+        val model = File(dir, "model_quantized.onnx")
+        val vocab = File(dir, "vocab.txt")
+        if (model.length() < MINILM_BYTES) downloads.download("$MINILM/onnx/model_quantized.onnx", model)
+        if (vocab.length() < VOCAB_BYTES) downloads.download("$MINILM/vocab.txt", vocab)
+        val examples = { name: String -> context.assets.open(name).bufferedReader().readLines().filter { it.isNotBlank() } }
+        return TextAdverts(model, vocab, examples("advert-examples.txt"), examples("show-examples.txt"))
+    }
+
+    private fun yamnetModel() = File(context.filesDir, "models/yamnet.tflite").also {
+        if (it.length() < YAMNET_BYTES) downloads.download(YAMNET, it.apply { parentFile?.mkdirs() })
+    }
+
+    /** The advert test on whole episodes of five shows: its own report. */
+    fun runAdverts(): File {
+        line("Advert test, ${LocalDateTime.now()}")
+        line("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
+        line("Rule: an advert when MiniLM's score is ${TextAdverts.AD_MARGIN} or more, or ${TextAdverts.AD_MARGIN_WITH_MUSIC} or more with ${TextAdverts.MUSIC_MS / 1000} s of music.")
+        line("A part counts as a reference advert when ${AdvertTest.TRUTH_S} s or more of it is in one.")
+        try {
+            if (!downloads.ready(Model.QUALCOMM_BASE)) downloads.fetch(Model.QUALCOMM_BASE)
+            textModel().use { text ->
+                AdvertTest(context, downloads, measure, ::line, summary) { prepare(Setup.APP_PATH) }
+                    .run(downloads.dir(Model.QUALCOMM_BASE), yamnetModel(), text)
+            }
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            line("The run stopped: ${e.javaClass.simpleName}: ${e.message}")
+        }
+        line("")
+        line("== Summary")
+        summary.forEach(::line)
+        return File(context.filesDir, "reports/advert-test.txt").apply {
+            parentFile?.mkdirs()
+            writeText(report.toString())
+        }
+    }
+
     private fun yamnet(pcm: FloatArray, truth: List<Segment>) {
         section("YAMNet (sound classes: music, speech) on each second")
         try {
-            val model = File(context.filesDir, "models/yamnet.tflite")
-            if (model.length() < YAMNET_BYTES) downloads.download(YAMNET, model.apply { parentFile?.mkdirs() })
-            val (result, cost) = measure.run { Yamnet(model).run(pcm) }
+            val (result, cost) = measure.run { Yamnet(yamnetModel()).run(pcm) }
             music = result.parts
             line("Each mark is about 1 s. M: music and speech, m: music, s: speech, .: other")
             line(result.timeline)

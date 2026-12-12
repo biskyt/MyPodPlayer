@@ -28,7 +28,22 @@ class MainActivity : Activity() {
         val text = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(24, 24, 24, 24) }
         val scroll = ScrollView(this).apply { addView(text) }
         val run = Button(this).apply { this.text = "Run all tests" }
+        val adverts = Button(this).apply { this.text = "Advert test: 10 whole episodes (about an hour)" }
         val share = Button(this).apply { this.text = "Share the report"; isEnabled = false }
+        adverts.setOnClickListener {
+            run.isEnabled = false
+            adverts.isEnabled = false
+            text.text = "Keep this screen open, on Wi-Fi. It downloads each episode twice (about 2 GB in all) and deletes each after its test.\n"
+            Thread {
+                val file = Lab(this) { line -> runOnUiThread { text.append(line + "\n"); scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) } } }.runAdverts()
+                runOnUiThread {
+                    report = file
+                    share.isEnabled = true
+                    run.isEnabled = true
+                    adverts.isEnabled = true
+                }
+            }.start()
+        }
         start = {
             run.isEnabled = false
             text.text = "Unplug the phone for the battery figures. Keep this screen open: the tests take several minutes.\n"
@@ -65,6 +80,7 @@ class MainActivity : Activity() {
                 }
                 orientation = LinearLayout.VERTICAL
                 addView(run)
+                addView(adverts)
                 addView(share)
                 addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             },
