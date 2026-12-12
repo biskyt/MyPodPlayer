@@ -1,0 +1,88 @@
+package com.biskyt.mypodplayer.data
+
+import androidx.test.core.app.ApplicationProvider
+import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.core.queue.QueueMode
+import com.biskyt.mypodplayer.testutil.DAY
+import com.biskyt.mypodplayer.testutil.rss
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class FeedRepositoryTest {
+    private val server = MockWebServer()
+    private val feeds = mutableMapOf<String, String>()
+    private val container get() = ApplicationProvider.getApplicationContext<PodApp>().container
+    private val now = System.currentTimeMillis()
+
+    @Before
+    fun setUp() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) =
+                feeds[request.path!!.trimStart('/')]?.let { MockResponse().setBody(it) } ?: MockResponse().setResponseCode(404)
+        }
+        server.start()
+    }
+
+    @After
+    fun tearDown() = server.shutdown()
+
+    private fun url(name: String) = server.url("/$name").toString()
+
+    private fun queueTitles() = runBlocking { container.queue.ids().map { container.db.episodes().get(it)!!.title } }
+
+    @Test
+    fun subscribingQueuesOnlyTheNewestEpisode() = runBlocking {
+        feeds["a"] = rss("A", 5, now - DAY)
+        val id = container.feeds.subscribe(url("a"))
+        assertEquals(5, container.db.episodes().forShow(id).size)
+        assertEquals(listOf("A 5"), queueTitles())
+    }
+
+    @Test
+    fun newEpisodesGoInTurns() = runBlocking {
+        // The feed helper dates episodes a day apart back from the newest: A 1 stays at now - 3 days below.
+        feeds["a"] = rss("A", 1, now - 3 * DAY)
+        feeds["b"] = rss("B", 1, now - DAY)
+        feeds["c"] = rss("C", 1, now - DAY)
+        container.feeds.subscribe(url("a"))
+        container.feeds.subscribe(url("b"))
+        val c = container.feeds.subscribe(url("c"))
+        container.db.shows().get(c)!!.let { container.db.shows().update(it.copy(queueMode = QueueMode.NEXT)) }
+        assertEquals(listOf("A 1", "B 1", "C 1"), queueTitles())
+
+        // A brings three new episodes at once. C brings one: it would play next, but C 1 still waits, so C 2 waits
+        // for the next round. A's new episodes take a round each.
+        feeds["a"] = rss("A", 4, now)
+        feeds["c"] = rss("C", 2, now)
+        assertEquals(4, container.refreshAll())
+        assertEquals(listOf("A 1", "B 1", "C 1", "A 2", "C 2", "A 3", "A 4"), queueTitles())
+
+        // Once the first round has played, a new episode of C plays next.
+        container.queue.replaceAll(container.queue.ids().drop(5))
+        feeds["c"] = rss("C", 3, now + 1000)
+        container.refreshAll()
+        assertEquals(listOf("C 3", "A 3", "A 4"), queueTitles())
+    }
+
+    @Test
+    fun aFailedFeedKeepsItsErrorAndOthersStillUpdate() = runBlocking {
+        feeds["a"] = rss("A", 1, now - DAY)
+        feeds["b"] = rss("B", 1, now - DAY)
+        val a = container.feeds.subscribe(url("a"))
+        container.feeds.subscribe(url("b"))
+        feeds.remove("a")
+        feeds["b"] = rss("B", 2, now)
+        assertEquals(1, container.refreshAll())
+        assertEquals("HTTP 404 from ${server.hostName}", container.db.shows().get(a)!!.checkError)
+    }
+}

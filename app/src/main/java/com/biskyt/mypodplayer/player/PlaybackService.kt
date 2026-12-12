@@ -1,0 +1,263 @@
+package com.biskyt.mypodplayer.player
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.core.content.edit
+import androidx.core.net.toUri
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.biskyt.mypodplayer.AppContainer
+import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.core.ads.Segment
+import com.biskyt.mypodplayer.core.ads.SegmentKind
+import com.biskyt.mypodplayer.core.ads.Segments
+import com.biskyt.mypodplayer.data.DownloadState
+import com.biskyt.mypodplayer.data.EpisodeEntity
+import com.google.common.util.concurrent.ListenableFuture
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.launch
+
+/** A part that the player skipped, so that the screen can offer to go back. */
+data class Skipped(val episodeId: Long, val segment: Segment, val fromMs: Long)
+
+object PlaybackEvents {
+    internal val skips = MutableSharedFlow<Skipped>(extraBufferCapacity = 4)
+    val skipped: SharedFlow<Skipped> = skips
+}
+
+/** The episode's id, which is the media item's id. */
+val MediaItem.episodeId: Long? get() = mediaId.toLongOrNull()
+
+/**
+ * Plays one episode at a time. When it ends, it is marked as played and the next episode in the queue starts. The
+ * parts that the episode's show skips are skipped as they come. The place is saved every few seconds, and at a pause.
+ */
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var exo: ExoPlayer
+    private var session: MediaSession? = null
+    private var watch: Job? = null
+    private var follow: Job? = null
+    private var current: EpisodeEntity? = null
+    private var skipKinds: Set<SegmentKind> = emptySet()
+    private var backMs = 15_000L
+    private var forwardMs = 30_000L
+
+    /** A segment that the user went back into after a skip: not skipped again in this play. */
+    private val allowed = mutableSetOf<Segment>()
+
+    private val container get() = (application as PodApp).container
+
+    override fun onCreate() {
+        super.onCreate()
+        val c = container
+        exo = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, OkHttpDataSource.Factory(c.http))))
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+        exo.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) scope.launch { finished() }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                watch?.cancel()
+                if (isPlaying) watch = scope.launch { watchLoop() } else savePlace()
+            }
+
+            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                scope.launch { load(item?.episodeId) }
+            }
+
+            /** Another episode replaced the one that played: saves the old one's place, which the player still knows. */
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                val oldId = old.mediaItem?.episodeId ?: return
+                if (oldId != new.mediaItem?.episodeId && old.positionMs > 0 && current?.id == oldId) save(oldId, old.positionMs)
+            }
+        })
+        // The skip times follow the settings, also for the notification's and a headset's buttons.
+        scope.launch {
+            c.settings.settings.collect { s ->
+                backMs = s.skipBackSeconds * 1000L
+                forwardMs = s.skipForwardSeconds * 1000L
+            }
+        }
+        session = MediaSession.Builder(this, SkipPlayer()).setCallback(Callback()).build()
+    }
+
+    /** The player that the session gives to controllers: its skips use the times in the settings. */
+    private inner class SkipPlayer : ForwardingPlayer(exo) {
+        override fun getSeekBackIncrement() = backMs
+
+        override fun getSeekForwardIncrement() = forwardMs
+
+        override fun seekBack() = seekTo((currentPosition - backMs).coerceAtLeast(0))
+
+        override fun seekForward() = seekTo(currentPosition + forwardMs)
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+
+    override fun onTaskRemoved(rootIntent: android.content.Intent?) {
+        if (!exo.playWhenReady || exo.mediaItemCount == 0) stopSelf()
+    }
+
+    override fun onDestroy() {
+        savePlace()
+        session?.release()
+        exo.release()
+        session = null
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private inner class Callback : MediaSession.Callback {
+        /** The screen sends only the episode's id. The service makes the item, from the file or the feed's address. */
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> = scope.future {
+            mediaItems.mapNotNull { item -> item.episodeId?.let { itemFor(container, it)?.mediaItems?.first() } }.toMutableList()
+        }
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            mediaItems.firstNotNullOfOrNull { it.episodeId }?.let { itemFor(container, it) } ?: nothing()
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            val id = LastPlayed.get(this@PlaybackService) ?: container.queue.ids().firstOrNull()
+            id?.let { itemFor(container, it) } ?: nothing()
+        }
+    }
+
+    private suspend fun load(episodeId: Long?) {
+        val c = container
+        val episode = episodeId?.let { c.db.episodes().get(it) }
+        // Read again: the episode that played before can have ended, and been marked as played, since it loaded.
+        val previous = current?.let { c.db.episodes().get(it.id) }
+        current = episode
+        allowed.clear()
+        follow?.cancel()
+        if (episode == null) return
+        LastPlayed.set(this, episode.id)
+        c.queue.startPlaying(episode, previous)
+        val show = c.db.shows().get(episode.showId)
+        skipKinds = if (show?.ads?.find == true) show.ads.skipKinds else emptySet()
+        exo.playbackParameters = exo.playbackParameters.withSpeed(show?.speed ?: c.settings.current().speed)
+        // An analysis can finish while the episode plays: its parts then count at once.
+        follow = scope.launch { c.db.episodes().observe(episode.id).collect { e -> if (e != null && e.id == current?.id) current = e } }
+    }
+
+    /** While playing: skips the parts to skip, and saves the place every [SAVE_EVERY] checks. */
+    private suspend fun watchLoop() {
+        var ticks = 0
+        while (true) {
+            delay(WATCH_MS)
+            val episode = current ?: continue
+            if (++ticks % SAVE_EVERY == 0) savePlace()
+            val position = exo.currentPosition
+            val segment = Segments.skipAt(episode.segments, position, skipKinds)
+            if (segment != null && allowed.add(segment)) {
+                exo.seekTo(segment.endMs)
+                PlaybackEvents.skips.tryEmit(Skipped(episode.id, segment, position))
+            }
+        }
+    }
+
+    /**
+     * Saves the place of the episode that plays now. Not at its end: [finished] marks it as played. Not while another
+     * item has taken its place in the player and [load] has not run yet.
+     */
+    private fun savePlace() {
+        val episode = current ?: return
+        if (exo.playbackState == Player.STATE_ENDED || exo.currentMediaItem?.episodeId != episode.id) return
+        save(episode.id, exo.currentPosition)
+    }
+
+    private fun save(episodeId: Long, position: Long) {
+        if (position <= 0) return
+        container.scope.launch { container.db.episodes().setPosition(episodeId, position, System.currentTimeMillis()) }
+    }
+
+    /** The episode ended: marks it played, then plays the next one in the queue. */
+    private suspend fun finished() {
+        val c = container
+        val done = current ?: return
+        c.markPlayed(done.id)
+        val next = c.queue.takeNext()?.let { itemFor(c, it) }
+        if (next == null) {
+            current = null
+            c.queue.stoppedPlaying()
+            return
+        }
+        exo.setMediaItems(next.mediaItems, next.startIndex, next.startPositionMs)
+        exo.prepare()
+        exo.play()
+    }
+
+    companion object {
+        private const val WATCH_MS = 250L
+        private const val SAVE_EVERY = 20
+
+        private fun nothing() = MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0)
+
+        /** The item for an episode, from its file when downloaded, else its address, and the place to start. */
+        suspend fun itemFor(c: AppContainer, episodeId: Long): MediaSession.MediaItemsWithStartPosition? {
+            val episode = c.db.episodes().get(episodeId) ?: return null
+            val show = c.db.shows().get(episode.showId)
+            val file = episode.filePath?.let(::File)?.takeIf { episode.download == DownloadState.DONE && it.exists() }
+            val uri = file?.let(Uri::fromFile) ?: episode.audioUrl.toUri()
+            val metadata = MediaMetadata.Builder()
+                .setTitle(episode.title)
+                .setArtist(show?.title)
+                .setAlbumTitle(show?.title)
+                .setArtworkUri((episode.imageUrl ?: show?.imageUrl)?.toUri())
+                .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
+                .build()
+            val item = MediaItem.Builder().setMediaId(episodeId.toString()).setUri(uri).setMediaMetadata(metadata).build()
+            return MediaSession.MediaItemsWithStartPosition(listOf(item), 0, episode.positionMs)
+        }
+    }
+}
+
+/** The episode that played last, so that the player can start again after the app was closed. */
+object LastPlayed {
+    private fun prefs(context: Context) = context.getSharedPreferences("player", Context.MODE_PRIVATE)
+
+    fun get(context: Context): Long? = prefs(context).getLong("episode", -1).takeIf { it > 0 }
+
+    fun set(context: Context, id: Long) = prefs(context).edit { putLong("episode", id) }
+}

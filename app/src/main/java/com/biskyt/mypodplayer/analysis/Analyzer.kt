@@ -1,0 +1,196 @@
+package com.biskyt.mypodplayer.analysis
+
+import com.biskyt.mypodplayer.core.ads.AdSettings
+import com.biskyt.mypodplayer.core.ads.Chapters
+import com.biskyt.mypodplayer.core.ads.Compare
+import com.biskyt.mypodplayer.core.ads.Cue
+import com.biskyt.mypodplayer.core.ads.Fingerprint
+import com.biskyt.mypodplayer.core.ads.Id3
+import com.biskyt.mypodplayer.core.ads.Mp3Frames
+import com.biskyt.mypodplayer.core.ads.Repeated
+import com.biskyt.mypodplayer.core.ads.SearchArea
+import com.biskyt.mypodplayer.core.ads.Segment
+import com.biskyt.mypodplayer.core.ads.SegmentKind
+import com.biskyt.mypodplayer.core.ads.Segments
+import com.biskyt.mypodplayer.core.ads.ShortList
+import com.biskyt.mypodplayer.core.ads.SponsorFinder
+import com.biskyt.mypodplayer.core.ads.Transcript
+import com.biskyt.mypodplayer.data.EpisodeEntity
+import com.biskyt.mypodplayer.data.Http
+import com.biskyt.mypodplayer.data.PodDatabase
+import com.biskyt.mypodplayer.data.ShowEntity
+import com.biskyt.mypodplayer.data.get
+import com.biskyt.mypodplayer.data.text
+import java.io.File
+import java.io.RandomAccessFile
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+
+/**
+ * Finds the parts of a downloaded episode to skip, with the finders that its show has turned on. Each finder works
+ * only in the show's search area. The cheap finders run first: chapters, then the compare of MP3 frames (no
+ * decoding), then the show's known clips, then the words. A finder that fails is noted, and the others still run.
+ */
+class Analyzer(
+    private val db: PodDatabase,
+    private val http: OkHttpClient,
+    private val speech: SpeechTranscriber,
+    private val speechOn: suspend () -> Boolean,
+) {
+    data class Outcome(val segments: List<Segment>, val notes: List<String>)
+
+    suspend fun analyse(episode: EpisodeEntity, show: ShowEntity): Outcome = withContext(Dispatchers.Default) {
+        val file = File(episode.filePath ?: error("Not downloaded"))
+        val duration = AudioDecoder.durationMs(file) ?: episode.durationMs ?: error("Length not known")
+        db.episodes().setDuration(episode.id, duration)
+        val settings = show.ads
+        val area = settings.searchArea
+        val found = mutableListOf<Segment>()
+        val notes = mutableListOf<String>()
+        suspend fun step(name: String, block: suspend () -> List<Segment>) {
+            coroutineContext.ensureActive()
+            runCatching { block() }
+                .onSuccess { found += it }
+                .onFailure {
+                    // A stop from WorkManager ends the whole analysis, not only this step.
+                    if (it is CancellationException) throw it
+                    notes += "$name: ${it.message ?: it.javaClass.simpleName}"
+                }
+        }
+        step("Chapters") { chapters(episode, file, duration) }
+        if (settings.compare) step("Compare") { compare(episode, file, duration, settings) }
+        if (settings.introOutro) step("Intro and outro") { repeated(episode, show, file, duration) }
+        if (settings.transcribe) step("Words") { words(episode, file, area, duration) }
+        Outcome(Segments.merge(found.filter { area.contains(it, duration) }), notes)
+    }
+
+    private suspend fun chapters(episode: EpisodeEntity, file: File, duration: Long): List<Segment> {
+        val fromFeed = episode.chaptersUrl?.let { url -> withContext(Dispatchers.IO) { Chapters.parseJson(http.text(url)) } }.orEmpty()
+        val fromFile = Chapters.parseId3(readTag(file))
+        return Chapters.adSegments(fromFeed.ifEmpty { fromFile }, duration)
+    }
+
+    /** The ID3 tag at the file's start (it can hold big pictures), up to 16 MB. */
+    private fun readTag(file: File): ByteArray = RandomAccessFile(file, "r").use { raf ->
+        val head = ByteArray(Id3.HEADER)
+        if (raf.read(head) < Id3.HEADER) return ByteArray(0)
+        val size = Id3.tagSize(head)
+        if (size == 0) return ByteArray(0)
+        val all = ByteArray(minOf(size, MAX_TAG, raf.length().toInt()))
+        raf.seek(0)
+        raf.readFully(all)
+        all
+    }
+
+    /**
+     * Downloads the parts of the episode in the search area again, with the other user agent, and compares them. MP3
+     * files are compared by their frames, as they stream in. Other files can only be compared whole, as a part of
+     * them cannot be decoded.
+     */
+    private suspend fun compare(episode: EpisodeEntity, file: File, duration: Long, settings: AdSettings): List<Segment> {
+        val agent = Http.otherAgent(settings.plainRequests)
+        val isMp3 = episode.mimeType?.contains("mpeg") == true || file.name.endsWith(".mp3")
+        if (!isMp3) return compareWhole(episode, file, agent)
+        val first = withContext(Dispatchers.IO) { file.inputStream().buffered().use(Mp3Frames::read) }
+        val area = settings.searchArea
+
+        // Adverts make the second file longer or shorter, so each range takes a margin.
+        fun bytes(minutes: Int) = (minutes * SearchArea.MINUTE * file.length().toDouble() / duration * MARGIN).toLong() + EXTRA_BYTES
+        val parts = when {
+            area.whole -> listOf(Triple<String?, Boolean, Boolean>(null, true, true))
+            else -> listOfNotNull(
+                area.firstMinutes?.let { Triple("bytes=0-${bytes(it)}", true, false) },
+                area.lastMinutes?.let { Triple("bytes=-${bytes(it)}", false, true) },
+            )
+        }
+        return parts.flatMap { (range, fromStart, toEnd) ->
+            // A server that does not do ranges sends the whole file: that still compares.
+            val second = withContext(Dispatchers.IO) {
+                http.get(episode.audioUrl, agent = agent, range = range).use { Mp3Frames.read(it.body!!.byteStream()) }
+            }
+            Compare.mp3(first, second, fromStart, toEnd)
+        }
+    }
+
+    private suspend fun compareWhole(episode: EpisodeEntity, file: File, agent: String): List<Segment> {
+        val temp = File(file.parentFile, "${file.name}.compare")
+        try {
+            withContext(Dispatchers.IO) {
+                http.get(episode.audioUrl, agent = agent).use { response ->
+                    temp.outputStream().use { response.body!!.byteStream().copyTo(it) }
+                }
+            }
+            return Compare.fingerprints(
+                fingerprint(file, 0, Long.MAX_VALUE),
+                fingerprint(temp, 0, Long.MAX_VALUE),
+                secondFromStart = true,
+                secondToEnd = true
+            )
+        } finally {
+            temp.delete()
+        }
+    }
+
+    /**
+     * Learns the show's intro and outro from this episode and another downloaded one, once. After that, it only looks
+     * for the saved clips at this episode's start and end.
+     */
+    private suspend fun repeated(episode: EpisodeEntity, show: ShowEntity, file: File, duration: Long): List<Segment> {
+        val edge = Repeated.EDGE_MS + Repeated.MAX_INTRO_MS
+        val endFrom = maxOf(0, duration - edge)
+        val start = fingerprint(file, 0, edge)
+        val end = fingerprint(file, endFrom, duration)
+        var clips = show.clips
+        if (clips.isEmpty()) {
+            val other = db.episodes().downloadedFor(show.id).firstOrNull { it.id != episode.id && it.filePath != null }
+                ?: return emptyList()
+            val otherFile = File(other.filePath!!)
+            val otherLength = AudioDecoder.durationMs(otherFile) ?: return emptyList()
+            clips =
+                Repeated.learn(
+                    start,
+                    fingerprint(otherFile, 0, edge),
+                    end,
+                    fingerprint(otherFile, maxOf(0, otherLength - edge), otherLength)
+                )
+            if (clips.isEmpty()) return emptyList()
+            db.shows().get(show.id)?.let { db.shows().update(it.copy(clips = clips)) }
+        }
+        return Repeated.findClips(start, clips.filter { it.kind == SegmentKind.INTRO }) +
+            Repeated.findClips(end, clips.filter { it.kind == SegmentKind.OUTRO }, offsetMs = endFrom)
+    }
+
+    private fun fingerprint(file: File, fromMs: Long, toMs: Long): Fingerprint {
+        val builder = Fingerprint.Builder()
+        AudioDecoder.decode(file, maxOf(0, fromMs), toMs, Fingerprint.SAMPLE_RATE, builder::add)
+        return builder.build()
+    }
+
+    /** The feed's transcript if it has a timed one, else the phone's speech engine, in the search area only. */
+    private suspend fun words(episode: EpisodeEntity, file: File, area: SearchArea, duration: Long): List<Segment> {
+        val url = episode.transcriptUrl
+        val type = episode.transcriptType.orEmpty()
+        val cues: List<Cue> = if (url != null && listOf("json", "srt", "subrip", "vtt").any { it in type }) {
+            withContext(Dispatchers.IO) { Transcript.parse(http.text(url), type) }
+        } else if (speechOn() && speech.available()) {
+            area.ranges(duration).flatMap { range ->
+                val pcm = ShortList()
+                AudioDecoder.decode(file, range.first, range.last, SpeechTranscriber.RATE, pcm::add)
+                speech.transcribe(pcm.toArray(), range.first)
+            }
+        } else {
+            error("No transcript in the feed, and the phone's speech engine is off or not available")
+        }
+        return SponsorFinder.find(cues)
+    }
+
+    private companion object {
+        const val MAX_TAG = 16 shl 20
+        const val MARGIN = 1.3
+        const val EXTRA_BYTES = 2_000_000L
+    }
+}

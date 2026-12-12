@@ -1,0 +1,106 @@
+package com.biskyt.mypodplayer.data
+
+import com.biskyt.mypodplayer.core.queue.QueueItem
+import com.biskyt.mypodplayer.core.queue.QueuePlanner
+import com.biskyt.mypodplayer.core.queue.ShowRule
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * The play queue ("Up next"). Episodes that the feeds bring go in by each show's rule ([QueuePlanner]). The user can
+ * also add, move and remove episodes by hand. The episode that plays now is not in the queue.
+ */
+class QueueRepository(private val db: PodDatabase) {
+    private val lock = Mutex()
+
+    /** The show of the episode that plays now, so that a new episode of it does not go straight after it. */
+    @Volatile private var nowPlayingShow: Long? = null
+
+    val rows = db.episodes().observeQueue()
+
+    suspend fun ids(): List<Long> = db.queue().items().map { it.episodeId }
+
+    private suspend fun rules(): (Long) -> ShowRule {
+        val rules = db.shows().subscribed().associate { it.id to it.rule }
+        return { rules[it] ?: ShowRule() }
+    }
+
+    /**
+     * An episode starts to play. It leaves the queue. The episode that played before it goes back to the top of the
+     * queue if it is not finished, so that it is not lost.
+     */
+    suspend fun startPlaying(episode: EpisodeEntity, previous: EpisodeEntity?) {
+        nowPlayingShow = episode.showId
+        edit { q ->
+            val rest = q.filterNot { it.episodeId == episode.id }
+            if (previous == null || previous.id == episode.id || previous.played) {
+                rest
+            } else {
+                listOf(QueueItem(previous.id, previous.showId)) + rest.filterNot { it.episodeId == previous.id }
+            }
+        }
+    }
+
+    fun stoppedPlaying() {
+        nowPlayingShow = null
+    }
+
+    /** Adds new episodes from the feeds, by their shows' rules. Episodes that are played are not added. */
+    suspend fun addNew(episodes: List<EpisodeEntity>) = lock.withLock {
+        val result = QueuePlanner.insertAll(
+            db.queue().items(),
+            episodes.filterNot { it.played }.map { QueueItem(it.id, it.showId) },
+            rules(),
+            nowPlayingShow,
+        )
+        if (result.added || result.removed.isNotEmpty()) db.queue().replace(result.queue.map { it.episodeId })
+    }
+
+    suspend fun playNext(episode: EpisodeEntity) = edit { q ->
+        listOf(QueueItem(episode.id, episode.showId)) +
+            q.filterNot { it.episodeId == episode.id }
+    }
+
+    suspend fun playLast(episode: EpisodeEntity) = edit { q ->
+        q.filterNot { it.episodeId == episode.id } +
+            QueueItem(episode.id, episode.showId)
+    }
+
+    /** Adds an episode by its show's rule, as if the feed had just brought it. */
+    suspend fun addByRule(episode: EpisodeEntity) = addNew(listOf(episode.copy(played = false)))
+
+    suspend fun remove(episodeId: Long) = edit { q -> q.filterNot { it.episodeId == episodeId } }
+
+    suspend fun removeShow(showId: Long) = edit { q -> q.filterNot { it.showId == showId } }
+
+    /**
+     * Moves an episode to just before [beforeId], or to the end when that is null. Ids, not places: the queue can
+     * change while the user drags (an episode ends, a check adds new ones).
+     */
+    suspend fun moveBefore(episodeId: Long, beforeId: Long?) = edit { q ->
+        val moving = q.firstOrNull { it.episodeId == episodeId } ?: return@edit q
+        val rest = q.filterNot { it.episodeId == episodeId }
+        val at = beforeId?.let { id -> rest.indexOfFirst { it.episodeId == id } }?.takeIf { it >= 0 } ?: rest.size
+        rest.toMutableList().apply { add(at, moving) }
+    }
+
+    /** Puts the whole queue in fair turns again. */
+    suspend fun tidy() {
+        val rules = rules()
+        edit { q -> QueuePlanner.tidy(q, rules, nowPlayingShow) }
+    }
+
+    /** Takes the first episode off the queue, to play it. */
+    suspend fun takeNext(): Long? = lock.withLock {
+        val q = db.queue().items()
+        val first = q.firstOrNull() ?: return@withLock null
+        db.queue().replace(q.drop(1).map { it.episodeId })
+        first.episodeId
+    }
+
+    suspend fun replaceAll(episodeIds: List<Long>) = lock.withLock { db.queue().replace(episodeIds.distinct()) }
+
+    private suspend fun edit(change: (List<QueueItem>) -> List<QueueItem>) = lock.withLock {
+        db.queue().replace(change(db.queue().items()).map { it.episodeId })
+    }
+}

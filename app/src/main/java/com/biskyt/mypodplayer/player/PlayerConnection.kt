@@ -1,0 +1,134 @@
+package com.biskyt.mypodplayer.player
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/** What the screens show of the player. */
+data class PlayerState(
+    val episodeId: Long? = null,
+    val playing: Boolean = false,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val speed: Float = 1f,
+)
+
+/** The screens' link to [PlaybackService], through a media controller. */
+class PlayerConnection(private val context: Context) {
+    private val scope = CoroutineScope(Dispatchers.Main)
+    private var controller: MediaController? = null
+    private var ticker: Job? = null
+    private val state = MutableStateFlow(PlayerState(episodeId = LastPlayed.get(context)))
+    val player: StateFlow<PlayerState> = state
+
+    /** Only the playing episode's id: lists follow this, so that they do not draw again as the time moves. */
+    val playingId: StateFlow<Long?> = state.map { it.episodeId }.distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, state.value.episodeId)
+
+    /** The time that the sleep timer stops play, or null. */
+    val sleepAt = MutableStateFlow<Long?>(null)
+    private var sleepJob: Job? = null
+
+    fun connect() {
+        if (controller != null) return
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        future.addListener({
+            val c = runCatching { future.get() }.getOrNull() ?: return@addListener
+            controller = c
+            c.addListener(object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) = update()
+            })
+            update()
+            ticker = scope.launch {
+                while (isActive) {
+                    delay(TICK_MS)
+                    if (controller?.isPlaying == true && state.subscriptionCount.value > 0) update()
+                }
+            }
+        }, MoreExecutors.directExecutor())
+    }
+
+    fun release() {
+        ticker?.cancel()
+        controller?.release()
+        controller = null
+    }
+
+    private fun update() {
+        val c = controller ?: return
+        val id = c.currentMediaItem?.episodeId ?: state.value.episodeId
+        state.value = PlayerState(
+            episodeId = id,
+            playing = c.isPlaying,
+            positionMs = c.currentPosition.coerceAtLeast(0),
+            durationMs = c.duration.takeIf { it > 0 } ?: 0,
+            speed = c.playbackParameters.speed,
+        )
+    }
+
+    /** Plays an episode. The service takes it out of the queue. */
+    fun play(episodeId: Long) {
+        val c = controller ?: return
+        c.setMediaItem(MediaItem.Builder().setMediaId(episodeId.toString()).build())
+        c.prepare()
+        c.play()
+    }
+
+    fun toggle() {
+        val c = controller ?: return
+        if (c.currentMediaItem == null) {
+            state.value.episodeId?.let(::play)
+        } else if (c.isPlaying) {
+            c.pause()
+        } else {
+            c.play()
+        }
+    }
+
+    fun seekTo(ms: Long) = controller?.seekTo(ms).also { update() }
+
+    fun skip(deltaMs: Long) = controller?.let { seekTo((it.currentPosition + deltaMs).coerceAtLeast(0)) }
+
+    fun setSpeed(speed: Float) {
+        controller?.setPlaybackSpeed(speed)
+    }
+
+    /** Ends the episode now: it is marked as played and the next one starts. */
+    fun finish() = controller?.let { c -> if (c.duration > 0) c.seekTo(c.duration) }
+
+    fun sleepIn(minutes: Int?) {
+        sleepJob?.cancel()
+        if (minutes == null) {
+            sleepAt.value = null
+            return
+        }
+        val at = System.currentTimeMillis() + minutes * 60_000L
+        sleepAt.value = at
+        sleepJob = scope.launch {
+            delay(at - System.currentTimeMillis())
+            controller?.pause()
+            sleepAt.value = null
+        }
+    }
+
+    private companion object {
+        const val TICK_MS = 500L
+    }
+}
