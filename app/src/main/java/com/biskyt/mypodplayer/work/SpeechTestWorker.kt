@@ -8,7 +8,6 @@ import androidx.work.workDataOf
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.BuildConfig
 import com.biskyt.mypodplayer.PodApp
-import com.biskyt.mypodplayer.analysis.NpuSetup
 import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.data.get
@@ -81,19 +80,13 @@ class SpeechTestWorker(context: Context, params: WorkerParameters) : CoroutineWo
         return Result.success()
     }
 
-    /**
-     * The NPU check: each way to set QNN up opens Qualcomm's Whisper-Tiny. The models then use the first way that opened
-     * the NPU, else the first way. Gives the summary line.
-     */
+    /** The NPU check: Qualcomm's Whisper-Tiny opens on the NPU, or the log says why not. Gives the summary line. */
     private suspend fun npuCheck(c: AppContainer, line: (String) -> Unit): String {
         line("")
         line("== NPU check")
         setProgress(workDataOf(PART to "NPU check"))
-        val works = NpuSetup.entries.filter { setup ->
-            c.whisper.opensNpu(setup, line).also { line("${setup.label}: ${if (it) "opens the NPU" else "does not open the NPU"}") }
-        }
-        c.whisper.npuSetup = works.firstOrNull() ?: NpuSetup.ONNX_RUNTIME_PATH
-        return "NPU check: " + if (works.isEmpty()) "no way opened the NPU" else works.joinToString { it.label } + " opened it"
+        val opens = c.whisper.opensNpu(line)
+        return "NPU check: " + if (opens) "opens the NPU" else "does not open the NPU"
     }
 
     /** Runs [model] on [clip], and gives its summary line: where it ran and how fast, or why it failed. */

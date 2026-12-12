@@ -27,7 +27,8 @@
 - "Stop scans" on Up next stops every scan; you can then scan one episode.
 - A scan that Android stopped starts again when the app opens.
 - Settings › Scan log shows what each scan did and how long it took.
-- Only one scan runs at a time, and Whisper runs its encoder on the NPU.
+- Only one scan runs at a time.
+- Transcripts come from Qualcomm's Whisper on the NPU by default: an hour of audio takes about 3 minutes.
 - Settings › Speech model: choose one of five speech models, some on the NPU.
 - Settings › Test speech models runs each model on a test minute and shares a report.
 - Each scan keeps its transcript as subtitles, and the episode's page shows it.

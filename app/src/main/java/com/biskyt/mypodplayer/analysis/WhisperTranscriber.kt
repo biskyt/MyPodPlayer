@@ -116,37 +116,28 @@ class WhisperTranscriber(
     /** A transcript, and where its model ran: "NPU", "NPU and CPU" or "CPU". */
     data class Transcribed(val cues: List<Cue>, val engine: String)
 
-    /** How the app sets QNN up. The speech test tries each way; scans use the one that opened the NPU until the app stops. */
-    @Volatile var npuSetup: NpuSetup = NpuSetup.ONNX_RUNTIME_PATH
-
     /**
-     * Sets [setup] up for the next QNN session, and gives its QNN options. ADSP_LIBRARY_PATH says where the NPU's
-     * driver finds QNN's "skel" library, which runs on the NPU itself. With none, ONNX Runtime sets its own; it warned
-     * that the app's own setting "may cause the HTP backend to fail" (speech test, 2026-12-12).
+     * Points the NPU's driver at QNN's "skel" library, which runs on the NPU itself: ADSP_LIBRARY_PATH, the app's
+     * folder first. With none, ONNX Runtime sets its own for the first session only, and later sessions did not find
+     * the library (speech lab, 2026-12-12). So the app sets it before each QNN session.
      */
-    private fun prepare(setup: NpuSetup): Map<String, String> {
-        val libraries = context.applicationInfo.nativeLibraryDir
-        runCatching {
-            if (setup == NpuSetup.APP_PATH) {
-                Os.setenv("ADSP_LIBRARY_PATH", (listOf(libraries) + SYSTEM_DSP_FOLDERS).joinToString(";"), true)
-            } else {
-                Os.unsetenv("ADSP_LIBRARY_PATH")
-            }
-        }.onFailure { log("ADSP_LIBRARY_PATH could not be changed: ${it.message}") }
-        return if (setup == NpuSetup.FULL_PATH) mapOf("backend_path" to "$libraries/libQnnHtp.so") else emptyMap()
+    private fun prepareNpu() {
+        val path = (listOf(context.applicationInfo.nativeLibraryDir) + SYSTEM_DSP_FOLDERS).joinToString(";")
+        runCatching { Os.setenv("ADSP_LIBRARY_PATH", path, true) }.onFailure { log("ADSP_LIBRARY_PATH could not be set: ${it.message}") }
     }
 
     /**
-     * True when Qualcomm's Whisper-Tiny opens on the NPU with [setup]: the speech test's NPU check. Its files must be on
+     * True when Qualcomm's Whisper-Tiny opens on the NPU: the speech test's NPU check. Its files must be on
      * the phone. When it does not open, [log] gets why, with the system log's QNN lines.
      */
-    fun opensNpu(setup: NpuSetup, log: (String) -> Unit): Boolean {
+    fun opensNpu(log: (String) -> Unit): Boolean {
         val f = files.getValue(SpeechModel.QUALCOMM_TINY)
         return try {
-            QnnWhisperModel(f.file(WhisperFiles.QNN_ENCODER), f.file(WhisperFiles.QNN_DECODER), prepare(setup)).close()
+            prepareNpu()
+            QnnWhisperModel(f.file(WhisperFiles.QNN_ENCODER), f.file(WhisperFiles.QNN_DECODER)).close()
             true
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-            log("${setup.label}: ${e.message ?: e.javaClass.simpleName}")
+            log(e.message ?: e.javaClass.simpleName)
             logNpuLines(log)
             false
         }
@@ -174,12 +165,12 @@ class WhisperTranscriber(
     private class Opened(val engine: String, val model: AutoCloseable, val cues: (FloatArray, Long, (Float) -> Unit) -> List<Cue>)
 
     /**
-     * Opens [speech]'s model, with [npuSetup] for the NPU. When a model does not start on the NPU, the log says why,
+     * Opens [speech]'s model, on the NPU when it is made for it. When a model does not start on the NPU, the log says why,
      * with the system log's NPU lines. A Qualcomm model that does not start at all fails, with the same lines.
      */
     private fun open(speech: SpeechModel, log: (String) -> Unit): Opened {
         val f = files.getValue(speech)
-        val qnn = if (speech.onNpu) prepare(npuSetup) else emptyMap()
+        if (speech.onNpu) prepareNpu()
         val opening = System.currentTimeMillis()
         val vocab = f.file(WhisperFiles.VOCAB).readText()
         val opened = try {
@@ -187,12 +178,12 @@ class WhisperTranscriber(
                 SpeechModel.WHISPER_BASE_EN, SpeechModel.WHISPER_TINY_EN -> {
                     val cacheDir = File(context.cacheDir, "whisper").apply { mkdirs() }
                     whisper(
-                        OrtWhisperModel(f.file(WhisperFiles.ENCODER), f.file(WhisperFiles.DECODER), true, cacheDir, qnnOptions = qnn),
+                        OrtWhisperModel(f.file(WhisperFiles.ENCODER), f.file(WhisperFiles.DECODER), useNpu = false, cacheDir = cacheDir),
                         vocab
                     )
                 }
                 SpeechModel.QUALCOMM_BASE, SpeechModel.QUALCOMM_TINY ->
-                    whisper(QnnWhisperModel(f.file(WhisperFiles.QNN_ENCODER), f.file(WhisperFiles.QNN_DECODER), qnn), vocab)
+                    whisper(QnnWhisperModel(f.file(WhisperFiles.QNN_ENCODER), f.file(WhisperFiles.QNN_DECODER)), vocab)
                 SpeechModel.WAV2VEC2 -> CtcModel(f.file(WhisperFiles.CTC_MODEL), vocab).let { m -> Opened("CPU", m, m::transcribe) }
             }
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
@@ -200,14 +191,7 @@ class WhisperTranscriber(
             logNpuLines(log)
             throw e
         }
-        log(
-            "${speech.label} is ready on the ${opened.engine} after ${seconds(opening)}" +
-                if (qnn.isEmpty()) "" else " (QNN: $qnn)"
-        )
-        ((opened.model as? OrtWhisperModel)?.npuError)?.let { error ->
-            log("The NPU did not start: $error")
-            logNpuLines(log)
-        }
+        log("${speech.label} is ready on the ${opened.engine} after ${seconds(opening)}")
         return opened
     }
 
@@ -274,10 +258,3 @@ private val ERROR_LINE = Regex("^[WE]/")
 
 /** The most system log lines that a failed NPU start adds to the scan log. */
 private const val MAX_SYSTEM_LINES = 60
-
-/** The ways to set QNN up that the speech test tries, in this order. */
-enum class NpuSetup(val label: String) {
-    ONNX_RUNTIME_PATH("A: ONNX Runtime's own library path"),
-    FULL_PATH("B: QNN's library by its full path"),
-    APP_PATH("C: the app's own ADSP_LIBRARY_PATH"),
-}

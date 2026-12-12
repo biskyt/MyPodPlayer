@@ -264,8 +264,8 @@ fun SettingsScreen(container: AppContainer) {
 
 /** What each speech model is, in one line. */
 private fun modelHint(model: SpeechModel) = when (model) {
-    SpeechModel.WHISPER_BASE_EN -> "OpenAI's Whisper. Its encoder runs on the NPU where it can, its decoder on the CPU."
-    SpeechModel.WHISPER_TINY_EN -> "A smaller Whisper: faster, with less accurate words."
+    SpeechModel.WHISPER_BASE_EN -> "OpenAI's Whisper, all on the CPU. Slower, and it uses more battery."
+    SpeechModel.WHISPER_TINY_EN -> "A smaller Whisper, all on the CPU: faster, with less accurate words."
     SpeechModel.QUALCOMM_BASE -> "Qualcomm's Whisper for the Snapdragon 8 Gen 3, all on the NPU. Apache License 2.0."
     SpeechModel.QUALCOMM_TINY -> "Qualcomm's smaller Whisper, all on the NPU. Apache License 2.0."
     SpeechModel.WAV2VEC2 -> "Meta's Wav2Vec2: all the words in one pass, on the CPU. Poorer words on talk. Apache License 2.0."

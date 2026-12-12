@@ -38,7 +38,7 @@ data class Settings(
     /** Keeps each scan's transcript next to the episode, as subtitles (the owner, 2026-12-12). */
     val keepTranscripts: Boolean = true,
     /** The model that makes transcripts (Settings › Speech model). */
-    val speechModel: SpeechModel = SpeechModel.WHISPER_BASE_EN,
+    val speechModel: SpeechModel = SpeechModel.QUALCOMM_BASE,
 )
 
 private val Context.store: DataStore<Preferences> by preferencesDataStore(name = "settings")
@@ -118,14 +118,14 @@ internal fun withoutOff(savedDefaults: String) = savedDefaults.replace("\"queueM
 /**
  * The speech models that make transcripts on the phone (the owner, 2026-12-12: all of them, to compare them; the ones
  * not needed go later).
- * - [WHISPER_BASE_EN], [WHISPER_TINY_EN]: Hugging Face's ONNX copies of OpenAI's English Whisper. Their encoder runs on
- *   the NPU where it can, their decoder on the CPU.
+ * - [WHISPER_BASE_EN], [WHISPER_TINY_EN]: Hugging Face's ONNX copies of OpenAI's English Whisper, on the CPU. They are
+ *   made for the CPU: on the Fold 6's NPU, base.en's encoder gave only "when, when, the first…" (speech lab, 2026-12-12).
  * - [QUALCOMM_BASE], [QUALCOMM_TINY]: Qualcomm's Whisper, compiled for the Snapdragon 8 Gen 3, all of it on the NPU.
  * - [WAV2VEC2]: a CTC model (Wav2Vec2 base 960h) on the CPU: all the words in one pass, with no word-by-word decoder.
  */
 enum class SpeechModel(val label: String, val onNpu: Boolean) {
-    WHISPER_BASE_EN("Whisper base.en", onNpu = true),
-    WHISPER_TINY_EN("Whisper tiny.en", onNpu = true),
+    WHISPER_BASE_EN("Whisper base.en (CPU)", onNpu = false),
+    WHISPER_TINY_EN("Whisper tiny.en (CPU)", onNpu = false),
     QUALCOMM_BASE("Qualcomm Whisper-Base (NPU)", onNpu = true),
     QUALCOMM_TINY("Qualcomm Whisper-Tiny (NPU)", onNpu = true),
     WAV2VEC2("Wav2Vec2 (CTC, CPU)", onNpu = false),
@@ -133,6 +133,6 @@ enum class SpeechModel(val label: String, val onNpu: Boolean) {
 
     companion object {
         /** The model of this name, else the default (a name from another build). */
-        fun named(name: String?) = entries.firstOrNull { it.name == name } ?: WHISPER_BASE_EN
+        fun named(name: String?) = entries.firstOrNull { it.name == name } ?: QUALCOMM_BASE
     }
 }

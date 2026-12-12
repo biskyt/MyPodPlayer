@@ -21,6 +21,8 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.MyPodPlayer">
+        <!-- Android 12 and later give an app a vendor library only when it asks for it: the NPU's driver needs the DSP's RPC library. -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
