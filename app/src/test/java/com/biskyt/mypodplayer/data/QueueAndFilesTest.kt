@@ -38,8 +38,9 @@ class QueueAndFilesTest {
     }
 
     @Test
-    fun thePhonesSpeechEngineIsOffUntilTheUserTurnsItOn() {
-        assertEquals(false, Settings().speechOnDevice)
+    fun transcriptsOnThePhoneAreOnByDefault() {
+        // Whisper needs no permission: it reads the downloaded episode, on the phone.
+        assertEquals(true, Settings().whisper)
     }
 }
 

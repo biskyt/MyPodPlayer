@@ -49,3 +49,50 @@ class AppRootUiTest {
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextExists(text: String) =
         onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().isNotEmpty()
 }
+
+@RunWith(RobolectricTestRunner::class)
+class EpisodePageUiTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val app = ApplicationProvider.getApplicationContext<PodApp>()
+
+    private fun exists(text: String) =
+        compose.onAllNodes(androidx.compose.ui.test.hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w400dp-h900dp")
+    fun aTapOpensTheEpisodeAndHidePlayedHidesPlayedEpisodes() {
+        runBlocking {
+            val show = app.container.db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "History Hour"))
+            val ids = app.container.db.episodes().insertAll(
+                listOf(
+                    EpisodeEntity(
+                        showId = show,
+                        guid = "1",
+                        title = "The Romans",
+                        audioUrl = "a",
+                        description = "<p>All about <b>Rome</b>.</p>",
+                        publishedAt = 2
+                    ),
+                    EpisodeEntity(showId = show, guid = "2", title = "The Greeks", audioUrl = "b", played = true, publishedAt = 1),
+                ),
+            )
+            app.container.queue.replaceAll(listOf(ids[0]))
+        }
+        compose.setContent { AppRoot(app.container, PlayerConnection(app)) }
+        compose.waitUntil(5_000) { exists("The Romans") }
+        compose.onNodeWithText("The Romans").performClick()
+        compose.waitUntil(5_000) { exists("All about Rome") }
+        // The description is further down the page, under the actions.
+        compose.onNodeWithText("About this episode").assertExists()
+
+        // The podcast's page lists the played episode until "Hide played" is on.
+        compose.onAllNodes(androidx.compose.ui.test.hasText("Podcasts"))[0].performClick()
+        compose.waitUntil(5_000) { exists("History Hour") }
+        compose.onNodeWithText("History Hour").performClick()
+        compose.waitUntil(5_000) { exists("The Greeks") }
+        compose.onNodeWithText("Hide played").performClick()
+        compose.waitUntil(5_000) { !exists("The Greeks") }
+    }
+}

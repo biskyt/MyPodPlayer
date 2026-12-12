@@ -24,6 +24,7 @@ detekt = "1.23.8"
 ktlint = "14.2.0"
 kover = "0.9.11"
 kxml = "2.3.0"
+onnxruntime = "1.29.0"
 
 animalsniffer = "2.0.1"
 # Android API signatures for Animal Sniffer (core's check against minSdk).
@@ -37,6 +38,8 @@ coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", ve
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okhttp-mockwebserver = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "okhttp" }
+onnxruntime-android-qnn = { module = "com.microsoft.onnxruntime:onnxruntime-android-qnn", version.ref = "onnxruntime" }
+onnxruntime-jvm = { module = "com.microsoft.onnxruntime:onnxruntime", version.ref = "onnxruntime" }
 kxml2 = { module = "net.sf.kxml:kxml2", version.ref = "kxml" }
 
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }

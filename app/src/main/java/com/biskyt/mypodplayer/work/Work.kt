@@ -2,6 +2,7 @@ package com.biskyt.mypodplayer.work
 
 import android.content.Context
 import android.util.Log
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -21,6 +22,7 @@ import com.biskyt.mypodplayer.core.schedule.DailyTime
 import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.Http
+import com.biskyt.mypodplayer.data.HttpException
 import com.biskyt.mypodplayer.data.get
 import com.biskyt.mypodplayer.data.getAudio
 import java.io.File
@@ -46,6 +48,7 @@ class Jobs(private val context: Context) {
             val request = OneTimeWorkRequestBuilder<DownloadWorker>()
                 .setConstraints(constraints)
                 .setInputData(workDataOf(EPISODE to id))
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_S, TimeUnit.SECONDS)
                 .build()
             work.enqueueUniqueWork("download-$id", ExistingWorkPolicy.KEEP, request)
         }
@@ -67,6 +70,7 @@ class Jobs(private val context: Context) {
         val constraints = network(wifiOnly).setRequiresCharging(whileCharging).setRequiresBatteryNotLow(true).build()
         val request = OneTimeWorkRequestBuilder<AnalysisWorker>()
             .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_S, TimeUnit.SECONDS)
             .setInputData(workDataOf(EPISODE to episodeId))
             .addTag(scanName(episodeId))
             .build()
@@ -89,6 +93,14 @@ class Jobs(private val context: Context) {
         work.enqueueUniquePeriodicWork(DAILY, policy, request)
     }
 
+    /** Downloads Whisper's model, once, on Wi-Fi. */
+    fun downloadModel() {
+        val request = OneTimeWorkRequestBuilder<ModelWorker>()
+            .setConstraints(network(wifiOnly = true).setRequiresStorageNotLow(true).build())
+            .build()
+        work.enqueueUniqueWork(MODEL, ExistingWorkPolicy.KEEP, request)
+    }
+
     fun checkNow() {
         val request = OneTimeWorkRequestBuilder<RefreshWorker>().setConstraints(network().build()).build()
         work.enqueueUniqueWork("check-now", ExistingWorkPolicy.KEEP, request)
@@ -99,6 +111,11 @@ class Jobs(private val context: Context) {
 
         fun scanName(episodeId: Long) = "analyse-$episodeId"
         const val DAILY = "daily-check"
+        const val MODEL = "whisper-model"
+
+        /** The first wait before a try again: 30 s, then 60 s, 2 min, 4 min and so on. */
+        const val BACKOFF_S = 30L
+        const val PROGRESS = "progress"
     }
 }
 
@@ -112,7 +129,11 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     }
 }
 
-/** Downloads one episode to the app's own storage. A failed download starts again from the start. */
+/**
+ * Downloads one episode to the app's own storage. It runs in the foreground, so that Android does not stop it. A
+ * download that stopped part-way continues from where it stopped (see [resume]). A host that sends nothing for 60 s
+ * (the HTTP read time-out) makes the download fail and try again later, with longer gaps each time.
+ */
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val c = applicationContext.container
@@ -120,61 +141,132 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val episode = c.db.episodes().get(id) ?: return Result.failure()
         if (episode.download == DownloadState.DONE && episode.filePath?.let { File(it).exists() } == true) return Result.success()
         val show = c.db.shows().get(episode.showId) ?: return Result.failure()
-        val dir = File(applicationContext.getExternalFilesDir(null) ?: applicationContext.filesDir, "episodes").apply { mkdirs() }
+        val dir = episodesDir(applicationContext).apply { mkdirs() }
         val ext = extension(episode.audioUrl, episode.mimeType)
         val file = File(dir, "${episode.id}.$ext")
         val part = File(dir, "${episode.id}.$ext.part")
-        c.db.episodes().setDownload(id, DownloadState.RUNNING, 0, null)
+        c.db.episodes().setDownload(id, DownloadState.RUNNING, part.length(), null)
+        val note = Foreground.downloadNote(id)
+        Foreground.show(this, note, "Download: ${episode.title}")
         return try {
             val bytes = withContext(Dispatchers.IO) {
-                c.http.getAudio(episode.audioUrl, show.ads.withoutInsertedAds).use { response ->
-                    // The compare later asks with the other request: it must know which one the host took.
-                    c.db.episodes().setRequestWithoutAds(id, response.request.header("User-Agent") == Http.libraryAgent)
-                    copy(response.body!!.byteStream(), part) { done -> c.db.episodes().setDownload(id, DownloadState.RUNNING, done, null) }
+                val resumed = resume(part) { range -> c.http.getAudio(episode.audioUrl, show.ads.withoutInsertedAds, range) }
+                // The compare later asks with the other request: it must know which one the host took.
+                val agent = resumed.response.request.header("User-Agent")
+                c.db.episodes().setRequestWithoutAds(id, agent == Http.libraryAgent)
+                resumed.response.use {
+                    copy(it.body!!.byteStream(), part, append = resumed.appends) { done ->
+                        c.db.episodes().setDownloadProgress(id, done)
+                        Foreground.show(this@DownloadWorker, note, "Download: ${episode.title}", resumed.share(done))
+                    }
                 }
             }
             if (!part.renameTo(file)) error("Could not save the file")
-            c.db.episodes().setDownload(id, DownloadState.DONE, bytes, file.path)
+            sizeFile(part).delete()
+            c.db.episodes().setDownloaded(id, bytes, file.path)
             c.downloaded(id)
             Result.success()
         } catch (e: CancellationException) {
-            part.delete()
-            // The coroutine is cancelled: the database write needs its own context to run.
-            withContext(NonCancellable) { c.db.episodes().setDownload(id, DownloadState.NONE, 0, null) }
+            // Android stopped the work: the part stays, so that the next try goes on from it.
+            withContext(NonCancellable) { c.db.episodes().requeue(id, part.length()) }
             throw e
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             Log.w(TAG, "Download of episode $id failed", e)
-            part.delete()
-            c.db.episodes().setDownload(id, DownloadState.FAILED, 0, null)
-            if (runAttemptCount < 3) Result.retry() else Result.failure()
-        }
-    }
-
-    /**
-     * Copies the download to [file], and reports the bytes so far at most once in [PROGRESS_MS]: each report makes the
-     * lists read the database again. Gives the bytes in all.
-     */
-    private suspend fun copy(input: InputStream, file: File, progress: suspend (Long) -> Unit): Long {
-        var done = 0L
-        val throttle = Throttle(PROGRESS_MS)
-        file.outputStream().buffered().use { out ->
-            input.use {
-                val buf = ByteArray(64 * 1024)
-                var n = it.read(buf)
-                while (n >= 0) {
-                    out.write(buf, 0, n)
-                    done += n
-                    if (throttle.due()) progress(done)
-                    n = it.read(buf)
-                }
+            if (runAttemptCount + 1 < MAX_TRIES) {
+                c.db.episodes().requeue(id, part.length())
+                Result.retry()
+            } else {
+                part.delete()
+                sizeFile(part).delete()
+                c.db.episodes().setDownloadFailed(id, failure(e), System.currentTimeMillis())
+                Result.failure()
             }
         }
-        return done
     }
 
     private companion object {
         const val TAG = "DownloadWorker"
+        const val MAX_TRIES = 5
     }
+}
+
+/** Where downloaded episodes go: the app's own storage. */
+internal fun episodesDir(context: Context) = File(context.getExternalFilesDir(null) ?: context.filesDir, "episodes")
+
+/** The part and size files of an episode's download that stopped part-way. */
+internal fun partFiles(context: Context, episodeId: Long): List<File> =
+    episodesDir(context).listFiles { f -> f.name.startsWith("$episodeId.") && (f.name.endsWith(".part") || f.name.endsWith(".size")) }
+        ?.toList()
+        .orEmpty()
+
+/** Beside a part of a download: the whole file's size, as the host first gave it. */
+private fun sizeFile(part: File) = File(part.path.removeSuffix(".part") + ".size")
+
+/** Why a download failed, in words for the user. */
+internal fun failure(e: Exception): String = when (e) {
+    is HttpException -> "The host answered with error ${e.code}."
+    is java.net.SocketTimeoutException -> "The host stopped sending for a minute."
+    is java.net.UnknownHostException -> "The phone could not find the host. Check the internet connection."
+    is java.io.IOException -> "The connection broke: ${e.message ?: e.javaClass.simpleName}."
+    else -> e.message ?: e.javaClass.simpleName
+}
+
+/** The answer to use for a download. [appends] is true when it is the rest of a part. [size] is the whole file's size. */
+private class Resumed(val response: okhttp3.Response, val appends: Boolean, val size: Long?) {
+    /** How much of the file [done] bytes are, from 0 to 1, when the size is known. */
+    fun share(done: Long): Float? = size?.takeIf { it > 0 }?.let { done.toFloat() / it }
+}
+
+/**
+ * Asks for the rest of a download that stopped part-way, or for the whole file. [fetch] gets the Range header, or
+ * null. A part goes on only when the host sends the rest (206) of a file of the same size as before. A host that puts
+ * adverts in can send another file each time, and two halves of different files must never be joined.
+ */
+private suspend fun resume(part: File, fetch: suspend (range: String?) -> okhttp3.Response): Resumed {
+    val total = sizeFile(part)
+    val have = part.length()
+    val known = total.takeIf { it.exists() }?.readText()?.toLongOrNull()
+    if (have > 0 && known != null) {
+        // A host can refuse the range with an error (416 when the part is whole): then the whole file comes again.
+        val response = try {
+            fetch("bytes=$have-")
+        } catch (_: HttpException) {
+            null
+        }
+        val size = response?.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+        if (response?.code == PARTIAL && size == known) return Resumed(response, appends = true, size = known)
+        response?.close()
+    }
+    part.delete()
+    val response = fetch(null)
+    val size = response.body?.contentLength()?.takeIf { it > 0 }
+    total.writeText((size ?: -1).toString())
+    return Resumed(response, appends = false, size = size)
+}
+
+/** The HTTP answer with the rest of a file (Partial Content). */
+private const val PARTIAL = 206
+
+/**
+ * Copies a download to [file], and reports the bytes so far at most once in [PROGRESS_MS]: each report makes the
+ * lists read the database again. Gives the bytes in all.
+ */
+private suspend fun copy(input: InputStream, file: File, append: Boolean = false, progress: suspend (Long) -> Unit): Long {
+    var done = if (append) file.length() else 0L
+    val throttle = Throttle(PROGRESS_MS)
+    java.io.FileOutputStream(file, append).buffered().use { out ->
+        input.use {
+            val buf = ByteArray(64 * 1024)
+            var n = it.read(buf)
+            while (n >= 0) {
+                out.write(buf, 0, n)
+                done += n
+                if (throttle.due()) progress(done)
+                n = it.read(buf)
+            }
+        }
+    }
+    return done
 }
 
 /** Finds the parts of a downloaded episode to skip. */
@@ -186,6 +278,9 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val show = c.db.shows().get(episode.showId) ?: return Result.failure()
         if (episode.download != DownloadState.DONE) return Result.failure()
         c.db.episodes().setAnalysis(id, AnalysisState.RUNNING, null)
+        // A scan with a transcript can take minutes: in the foreground, Android does not stop it.
+        val notification = Foreground.scanNote(id)
+        Foreground.show(this, notification, "Scan: ${episode.title}")
         return try {
             val throttle = Throttle(PROGRESS_MS)
             var lastStep = ""
@@ -194,6 +289,7 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 if (throttle.due(force = step != lastStep)) {
                     lastStep = step
                     c.db.episodes().setAnalysisProgress(id, step, done)
+                    Foreground.show(this, notification, "$step: ${episode.title}", done)
                 }
             }
             // Segments that the user marked stay, merged with the found ones.
@@ -204,9 +300,19 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             withContext(NonCancellable) { c.db.episodes().setAnalysis(id, AnalysisState.WAITING, null) }
             throw e
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-            c.db.episodes().setAnalysis(id, AnalysisState.FAILED, e.message)
-            Result.failure()
+            Log.w("AnalysisWorker", "Scan of episode $id failed", e)
+            if (runAttemptCount + 1 < MAX_SCAN_TRIES) {
+                c.db.episodes().setAnalysis(id, AnalysisState.WAITING, null)
+                Result.retry()
+            } else {
+                c.db.episodes().setAnalysis(id, AnalysisState.FAILED, failure(e))
+                Result.failure()
+            }
         }
+    }
+
+    private companion object {
+        const val MAX_SCAN_TRIES = 3
     }
 }
 
@@ -238,5 +344,55 @@ private class Throttle(private val everyMs: Long) {
         if (!force && now - last <= everyMs) return false
         last = now
         return true
+    }
+}
+
+/**
+ * Downloads the files of Whisper's model that are not on the phone yet, and reports the progress (0 to 1). It runs in
+ * the foreground, and a file that stopped part-way continues from where it stopped (see [resume]).
+ */
+class ModelWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val c = applicationContext.container
+        val files = c.whisperFiles
+        files.dir.mkdirs()
+        val (whole, missing) = files.parts.partition { files.isWhole(it) }
+        var done = whole.sumOf { it.bytes }
+        Foreground.show(this, Foreground.MODEL_NOTE, "Download: the speech model")
+        return try {
+            for (part in missing) {
+                val temp = File(files.dir, "${part.name}.part")
+                val start = done
+                // A part that is whole already (Android stopped the work before its rename) needs no request.
+                if (temp.length() != part.bytes) {
+                    withContext(Dispatchers.IO) {
+                        val resumed = resume(temp) { range -> c.http.get(part.url, range = range) }
+                        resumed.response.use { r ->
+                            copy(r.body!!.byteStream(), temp, append = resumed.appends) { bytes ->
+                                val share = (start + bytes).toFloat() / files.totalBytes
+                                setProgress(workDataOf(Jobs.PROGRESS to share))
+                                Foreground.show(this@ModelWorker, Foreground.MODEL_NOTE, "Download: the speech model", share)
+                            }
+                        }
+                    }
+                }
+                if (temp.length() != part.bytes || !temp.renameTo(files.file(part))) {
+                    temp.delete()
+                    error("${part.name} is not whole")
+                }
+                sizeFile(temp).delete()
+                done += part.bytes
+            }
+            Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            Log.w("ModelWorker", "The model download failed", e)
+            if (runAttemptCount < MAX_MODEL_TRIES) Result.retry() else Result.failure()
+        }
+    }
+
+    private companion object {
+        const val MAX_MODEL_TRIES = 3
     }
 }

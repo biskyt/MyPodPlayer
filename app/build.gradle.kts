@@ -75,6 +75,21 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            // Qualcomm's runtime brings every backend. The app needs only the NPU (HTP) of recent Snapdragon chips:
+            // V73 (8 Gen 2), V75 (8 Gen 3, as in the Galaxy Z Fold 6), V79 (8 Elite) and V81.
+            excludes += setOf(
+                "**/libQnnDsp*.so",
+                "**/libQnnGpu.so",
+                "**/libQnnHtpV68*.so",
+                "**/libQnnHtpV69*.so",
+            )
+            // Compressed in the APK: Qualcomm's libraries are large, and are unpacked once at install.
+            useLegacyPackaging = true
+        }
+    }
+
     lint {
         abortOnError = true
         warningsAsErrors = false
@@ -116,6 +131,7 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.coroutines.guava)
     implementation(libs.okhttp)
+    implementation(libs.onnxruntime.android.qnn)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.media3.datasource.okhttp)

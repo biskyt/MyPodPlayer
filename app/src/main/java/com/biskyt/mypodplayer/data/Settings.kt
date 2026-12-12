@@ -26,13 +26,15 @@ data class Settings(
     val skipBackSeconds: Int = 15,
     val skipForwardSeconds: Int = 30,
     val speed: Float = 1f,
-    /** Use the phone's own speech engine for shows with no transcript in their feed. */
-    val speechOnDevice: Boolean = false,
+    /** Make transcripts on the phone with Whisper, for podcasts with no transcript in their feed. */
+    val whisper: Boolean = true,
     /** The country for Discover's search and chart. */
     val country: String = Locale.getDefault().country.ifEmpty { "GB" },
     val showDefaults: ShowDefaults = ShowDefaults(),
     /** A short, soft tone when the player skips an advert or another part (the owner, 2026-12-12). */
     val skipBleep: Boolean = true,
+    /** A podcast's page lists only the episodes not played yet. */
+    val hidePlayed: Boolean = false,
 )
 
 private val Context.store: DataStore<Preferences> by preferencesDataStore(name = "settings")
@@ -49,10 +51,11 @@ class SettingsRepository(private val context: Context) {
         val back = intPreferencesKey("skip_back")
         val forward = intPreferencesKey("skip_forward")
         val speed = floatPreferencesKey("speed")
-        val speech = booleanPreferencesKey("speech_on_device")
+        val whisper = booleanPreferencesKey("whisper")
         val country = stringPreferencesKey("country")
         val showDefaults = stringPreferencesKey("show_defaults")
         val skipBleep = booleanPreferencesKey("skip_bleep")
+        val hidePlayed = booleanPreferencesKey("hide_played")
     }
 
     val settings: Flow<Settings> = context.store.data.map(::read)
@@ -67,9 +70,10 @@ class SettingsRepository(private val context: Context) {
             skipBackSeconds = p[Keys.back] ?: d.skipBackSeconds,
             skipForwardSeconds = p[Keys.forward] ?: d.skipForwardSeconds,
             speed = p[Keys.speed] ?: d.speed,
-            speechOnDevice = p[Keys.speech] ?: d.speechOnDevice,
+            whisper = p[Keys.whisper] ?: d.whisper,
             country = p[Keys.country] ?: d.country,
             skipBleep = p[Keys.skipBleep] ?: d.skipBleep,
+            hidePlayed = p[Keys.hidePlayed] ?: d.hidePlayed,
             showDefaults =
             p[Keys.showDefaults]?.let { runCatching { json.decodeFromString<ShowDefaults>(it) }.getOrNull() } ?: d.showDefaults,
         )
@@ -88,10 +92,11 @@ class SettingsRepository(private val context: Context) {
             p[Keys.back] = new.skipBackSeconds
             p[Keys.forward] = new.skipForwardSeconds
             p[Keys.speed] = new.speed
-            p[Keys.speech] = new.speechOnDevice
+            p[Keys.whisper] = new.whisper
             p[Keys.country] = new.country
             p[Keys.showDefaults] = json.encodeToString(new.showDefaults)
             p[Keys.skipBleep] = new.skipBleep
+            p[Keys.hidePlayed] = new.hidePlayed
         }
     }
 }

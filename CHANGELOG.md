@@ -12,6 +12,13 @@
 - You can bring your shows, played episodes and playlist from Podcast Addict.
 - You can bring and save your shows as an OPML file.
 - "Play from the start" in an episode's menu, and "Start again" in the player, play an episode from 0:00.
+- Whisper makes transcripts on the phone, on its NPU where it has one, to find sponsor messages.
+- A tap on an episode opens its details: the description, its links, and the parts that the scan found.
+- "Hide played" on a podcast's page lists only the episodes still to play.
+- Downloads and scans run with a notification, so that Android does not stop them.
+- A download that stopped part-way goes on from where it stopped.
+- A failed download tries again by itself, and its menu says why it failed.
+- Settings has a button to let the app run in the background without limits.
 - The player has a sleep timer, playback speeds, and a speed for each show.
 - Each show plays newest first, or oldest first to catch up on it.
 - The next episodes of each show stay downloaded, the queued ones first.

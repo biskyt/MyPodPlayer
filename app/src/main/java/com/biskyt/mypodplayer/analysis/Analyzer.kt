@@ -12,7 +12,6 @@ import com.biskyt.mypodplayer.core.ads.SearchArea
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.core.ads.SegmentKind
 import com.biskyt.mypodplayer.core.ads.Segments
-import com.biskyt.mypodplayer.core.ads.ShortList
 import com.biskyt.mypodplayer.core.ads.SponsorFinder
 import com.biskyt.mypodplayer.core.ads.Transcript
 import com.biskyt.mypodplayer.data.EpisodeEntity
@@ -27,6 +26,8 @@ import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
@@ -38,8 +39,12 @@ import okhttp3.OkHttpClient
 class Analyzer(
     private val db: PodDatabase,
     private val http: OkHttpClient,
-    private val speech: SpeechTranscriber,
-    private val speechOn: suspend () -> Boolean,
+    private val whisper: WhisperTranscriber,
+    private val whisperFiles: WhisperFiles,
+    /** True when the user lets the app make transcripts with Whisper. */
+    private val whisperOn: suspend () -> Boolean,
+    /** Starts the model's download (on Wi-Fi), when a scan needs it and it is not on the phone yet. */
+    private val fetchModel: () -> Unit,
 ) {
     data class Outcome(val segments: List<Segment>, val notes: List<String>)
 
@@ -56,17 +61,24 @@ class Analyzer(
             val area = settings.searchArea
             val found = mutableListOf<Segment>()
             val notes = mutableListOf<String>()
-            val steps = listOfNotNull(
-                "Reading chapters" to suspend { chapters(episode, file, duration) },
-                if (settings.compare) "Comparing" to suspend { compare(episode, file, duration, settings) } else null,
-                if (settings.introOutro) "Finding the intro and outro" to suspend { repeated(episode, show, file, duration) } else null,
-                if (settings.transcribe) "Reading transcript" to suspend { words(episode, file, area, duration) } else null,
+            // Each step gets a way to say how far it is, from 0 to 1: its share of the whole ring.
+            val steps = listOfNotNull<Pair<String, suspend ((Float) -> Unit) -> List<Segment>>>(
+                "Chapters" to { _ -> chapters(episode, file, duration) },
+                if (settings.compare) "Compare" to { _ -> compare(episode, file, duration, settings) } else null,
+                if (settings.introOutro) "Intro and outro" to { _ -> repeated(episode, show, file, duration) } else null,
+                if (settings.transcribe) "Read transcript" to { part -> words(episode, file, area, duration, part, notes) } else null,
             )
+            val job = coroutineContext.job
             steps.forEachIndexed { i, (name, block) ->
                 coroutineContext.ensureActive()
                 progress(name, i.toFloat() / steps.size)
+                // Whisper's loop blocks its thread: each report checks first that WorkManager did not stop the scan.
+                val part: (Float) -> Unit = { done ->
+                    job.ensureActive()
+                    runBlocking { progress(name, (i + done) / steps.size) }
+                }
                 val start = System.currentTimeMillis()
-                val result = runCatching { block() }
+                val result = runCatching { block(part) }
                 val seconds = "%.1f s".format((System.currentTimeMillis() - start) / 1000.0)
                 result.onSuccess {
                     found += it
@@ -183,20 +195,35 @@ class Analyzer(
         return builder.build()
     }
 
-    /** The feed's transcript if it has a timed one, else the phone's speech engine, in the search area only. */
-    private suspend fun words(episode: EpisodeEntity, file: File, area: SearchArea, duration: Long): List<Segment> {
+    /**
+     * The feed's transcript if it has a timed one, else a transcript that Whisper makes on the phone, of the search
+     * area only. The note says where Whisper ran: on the NPU or the CPU.
+     */
+    @Suppress("LongParameterList")
+    private suspend fun words(
+        episode: EpisodeEntity,
+        file: File,
+        area: SearchArea,
+        duration: Long,
+        part: (Float) -> Unit,
+        notes: MutableList<String>,
+    ): List<Segment> {
         val url = episode.transcriptUrl
         val type = episode.transcriptType.orEmpty()
-        val cues: List<Cue> = if (url != null && listOf("json", "srt", "subrip", "vtt").any { it in type }) {
-            withContext(Dispatchers.IO) { Transcript.parse(http.text(url), type) }
-        } else if (speechOn() && speech.available()) {
-            area.ranges(duration).flatMap { range ->
-                val pcm = ShortList()
-                AudioDecoder.decode(file, range.first, range.last, SpeechTranscriber.RATE, pcm::add)
-                speech.transcribe(pcm.toArray(), range.first)
+        val cues: List<Cue> = when {
+            url != null && listOf("json", "srt", "subrip", "vtt").any { it in type } ->
+                withContext(Dispatchers.IO) { Transcript.parse(http.text(url), type) }
+            !whisperOn() -> error("The feed has no transcript, and transcripts on the phone are off")
+            !whisperFiles.ready() -> {
+                fetchModel()
+                error("The speech model is not on the phone yet. It downloads on Wi-Fi")
             }
-        } else {
-            error("The feed has no transcript, and the speech engine is off or not available")
+            else -> {
+                // Whisper is most of the scan's time: its progress moves the ring.
+                val cues = whisper.transcribe(file, area.ranges(duration), part)
+                notes += "Whisper ran on the ${whisper.engine}"
+                cues
+            }
         }
         return SponsorFinder.find(cues)
     }

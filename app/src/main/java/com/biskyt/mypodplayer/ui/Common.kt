@@ -26,6 +26,9 @@ import java.util.concurrent.TimeUnit
 /** Shows a short message at the bottom of the screen. */
 val LocalMessage = staticCompositionLocalOf<(String) -> Unit> { {} }
 
+/** Opens an episode's details page. */
+val LocalOpenEpisode = staticCompositionLocalOf<(Long) -> Unit> { {} }
+
 @Composable
 fun Art(url: String?, size: Dp, modifier: Modifier = Modifier, corner: Dp = 12.dp) {
     val shape = RoundedCornerShape(corner)

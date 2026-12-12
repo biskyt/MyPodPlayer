@@ -46,7 +46,7 @@ class FoldScreensTest {
                 EpisodeEntity(
                     showId = show, guid = "1", title = "Bill Bailey (Christmas Special)", audioUrl = "https://a.example/1.mp3",
                     publishedAt = now - day, durationMs = 4_740_000, download = DownloadState.DONE, analysis = AnalysisState.RUNNING,
-                    analysisNote = "Comparing", analysisProgress = 0.4f,
+                    analysisNote = "Compare", analysisProgress = 0.4f,
                 ),
                 EpisodeEntity(
                     showId = other, guid = "2", title = "No Such Thing As The Longest Episode Title In The Whole Wide World",

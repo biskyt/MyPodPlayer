@@ -46,7 +46,8 @@ import com.biskyt.mypodplayer.data.EpisodeRow
 import com.biskyt.mypodplayer.ui.theme.segmentColour
 
 /** One action in an episode's menu. */
-data class EpisodeAction(val label: String, val run: () -> Unit)
+/** One entry of an episode's menu. [toShow] is true for the action that opens the episode's podcast. */
+data class EpisodeAction(val label: String, val toShow: Boolean = false, val run: () -> Unit)
 
 /**
  * An episode in a list, in two lines, so that it fits a narrow phone:
@@ -66,12 +67,14 @@ fun EpisodeCard(
     leading: (@Composable () -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val open = LocalOpenEpisode.current
     Surface(
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         shape = MaterialTheme.shapes.medium,
         color = if (playing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Column(Modifier.clickable { menu = true }.padding(start = 10.dp, top = 10.dp, end = 6.dp, bottom = 4.dp)) {
+        // A tap opens the episode's details. The menu is on the ⋮ button.
+        Column(Modifier.clickable { open(row.id) }.padding(start = 10.dp, top = 10.dp, end = 6.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 leading?.invoke()
                 if (showArt) {
@@ -135,13 +138,24 @@ fun EpisodeCard(
     }
 }
 
-private fun details(row: EpisodeRow): String {
+/**
+ * The episode's date, then its state: played, the time left, or its length. [full] (the episode's page) gives the
+ * length and the time left both, and "Played" after them.
+ */
+internal fun details(row: EpisodeRow, full: Boolean = false): String {
     val parts = mutableListOf(day(row.publishedAt))
     val duration = row.durationMs
-    when {
-        row.played -> parts += "Played"
-        duration != null && row.positionMs > 0 -> parts += "${length(duration - row.positionMs)} left"
-        duration != null -> parts += length(duration)
+    val started = duration != null && row.positionMs > 0 && !row.played
+    if (full) {
+        duration?.let { parts += length(it) }
+        if (started) parts += "${length(duration!! - row.positionMs)} left"
+        if (row.played) parts += "Played"
+    } else {
+        when {
+            row.played -> parts += "Played"
+            started -> parts += "${length(duration!! - row.positionMs)} left"
+            duration != null -> parts += length(duration)
+        }
     }
     return parts.filter { it.isNotEmpty() }.joinToString(" · ")
 }
@@ -151,13 +165,13 @@ private fun details(row: EpisodeRow): String {
 private fun Status(row: EpisodeRow) {
     val small = Modifier.size(18.dp)
     when {
-        row.analysis == AnalysisState.RUNNING -> Progress(row.analysisNote ?: "Scanning", row.analysisProgress)
+        row.analysis == AnalysisState.RUNNING -> Progress(row.analysisNote ?: "Scan", row.analysisProgress)
         row.download == DownloadState.RUNNING -> {
             val size = row.sizeBytes?.takeIf { it > 0 }
-            Progress("Downloading", size?.let { (row.downloadedBytes.toFloat() / it).coerceIn(0f, 1f) })
+            Progress("Download", size?.let { (row.downloadedBytes.toFloat() / it).coerceIn(0f, 1f) })
         }
-        row.download == DownloadState.QUEUED -> Progress("Waiting", null)
-        row.analysis == AnalysisState.WAITING -> Text("Scan waiting", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        row.download == DownloadState.QUEUED -> Progress("Waits", null)
+        row.analysis == AnalysisState.WAITING -> Text("Scan later", style = MaterialTheme.typography.labelSmall, maxLines = 1)
         row.played -> Icon(Icons.Rounded.CheckCircle, "Played", small, tint = MaterialTheme.colorScheme.tertiary)
         row.download == DownloadState.DONE -> Icon(
             Icons.Rounded.DownloadDone,
@@ -174,7 +188,7 @@ private fun Status(row: EpisodeRow) {
     }
 }
 
-/** A small ring and a short label, such as "Comparing 40%". A null [fraction] turns the ring without end. */
+/** A small ring and a short label, such as "Compare 40%". A null [fraction] turns the ring without end. */
 @Composable
 private fun Progress(label: String, fraction: Float?) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -1,6 +1,10 @@
 package com.biskyt.mypodplayer.ui
 
-import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings as AndroidSettings
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -29,12 +33,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.work.WorkManager
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.schedule.DailyTime
 import com.biskyt.mypodplayer.data.Settings
 import com.biskyt.mypodplayer.importer.ImportReport
 import com.biskyt.mypodplayer.importer.OpmlFiles
 import com.biskyt.mypodplayer.importer.PodcastAddict
+import com.biskyt.mypodplayer.work.Jobs
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,11 +83,6 @@ fun SettingsScreen(container: AppContainer) {
             }
         }
     }
-    val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        update { it.copy(speechOnDevice = granted) }
-        if (!granted) message("The speech engine needs this permission to make transcripts")
-    }
-
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Settings") })
         Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -95,22 +97,23 @@ fun SettingsScreen(container: AppContainer) {
             }
             TextButton(onClick = {
                 container.jobs.checkNow()
-                message("Checking for new episodes")
+                message("The app checks for new episodes")
             }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Check now") }
             SwitchRow("Download on Wi-Fi only", s.wifiOnly) { on -> update { it.copy(wifiOnly = on) } }
             SwitchRow("Delete played downloads", s.deletePlayed) { on -> update { it.copy(deletePlayed = on) } }
+
+            BackgroundRunning()
 
             SectionTitle("Advert scans")
             SwitchRow("Only while charging", s.analyseWhileCharging, "Scans then do not use the battery.") { on ->
                 update { it.copy(analyseWhileCharging = on) }
             }
             SwitchRow(
-                "Use the phone's speech engine",
-                s.speechOnDevice,
-                "For podcasts with no transcript. The speech engine runs on the phone, on its NPU if it has one. Android asks for the microphone permission. The app records nothing.",
-            ) { on ->
-                if (on) microphone.launch(Manifest.permission.RECORD_AUDIO) else update { it.copy(speechOnDevice = false) }
-            }
+                "Make transcripts on the phone",
+                s.whisper,
+                "For podcasts with no transcript. Whisper runs on the phone, on its NPU if it has one. Nothing leaves the phone.",
+            ) { on -> update { it.copy(whisper = on) } }
+            if (s.whisper) SpeechModel(container)
 
             SectionTitle("Playback")
             SwitchRow(
@@ -218,5 +221,59 @@ fun SettingsScreen(container: AppContainer) {
             },
             confirmButton = { TextButton(onClick = { report = null }) { Text("OK") } },
         )
+    }
+}
+
+/** Whisper's model: on the phone, downloading (with its progress), or a button to download it now. */
+@Composable
+private fun SpeechModel(container: AppContainer) {
+    val context = LocalContext.current
+    val work by remember {
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(Jobs.MODEL)
+    }.collectAsState(initial = emptyList())
+    val running = work.firstOrNull { !it.state.isFinished }
+    val size = Formatter.formatShortFileSize(context, container.whisperFiles.totalBytes)
+    when {
+        running != null -> {
+            val done = running.progress.getFloat(Jobs.PROGRESS, 0f)
+            Hint("The speech model downloads on Wi-Fi: ${(done * 100).toInt()}% of $size.")
+            LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
+        }
+        container.whisperFiles.ready() -> Hint("The speech model is on the phone ($size).")
+        else -> {
+            Hint("The speech model ($size) downloads once, on Wi-Fi, when a scan first needs it.")
+            TextButton(onClick = { container.jobs.downloadModel() }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Text("Download the speech model now")
+            }
+        }
+    }
+}
+
+/**
+ * Whether Android lets the app run in the background without limits. Samsung phones often stop background work, so
+ * the button opens the app's page in Android's settings: Battery › Unrestricted.
+ */
+@Composable
+private fun BackgroundRunning() {
+    val context = LocalContext.current
+    val power = remember { context.getSystemService(PowerManager::class.java) }
+    var free by remember { mutableStateOf(power.isIgnoringBatteryOptimizations(context.packageName)) }
+    // Read again when the user comes back from Android's settings.
+    LifecycleResumeEffect(Unit) {
+        free = power.isIgnoringBatteryOptimizations(context.packageName)
+        onPauseOrDispose {}
+    }
+    if (free) {
+        Hint("The app can run in the background without limits.")
+    } else {
+        Hint("Android can stop downloads and scans in the background. To stop that, choose Battery › Unrestricted.")
+        TextButton(
+            onClick = {
+                context.startActivity(
+                    Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                )
+            },
+            modifier = Modifier.padding(horizontal = 8.dp),
+        ) { Text("Let the app run in the background") }
     }
 }

@@ -4,7 +4,8 @@ import android.content.Context
 import androidx.room.withTransaction
 import androidx.work.ExistingWorkPolicy
 import com.biskyt.mypodplayer.analysis.Analyzer
-import com.biskyt.mypodplayer.analysis.SpeechTranscriber
+import com.biskyt.mypodplayer.analysis.WhisperFiles
+import com.biskyt.mypodplayer.analysis.WhisperTranscriber
 import com.biskyt.mypodplayer.core.queue.CatchUp
 import com.biskyt.mypodplayer.data.AdCheck
 import com.biskyt.mypodplayer.data.AnalysisState
@@ -15,9 +16,11 @@ import com.biskyt.mypodplayer.data.FeedRepository
 import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.PodDatabase
 import com.biskyt.mypodplayer.data.QueueRepository
+import com.biskyt.mypodplayer.data.RETRY_FAILED_MS
 import com.biskyt.mypodplayer.data.SettingsRepository
 import com.biskyt.mypodplayer.data.ShowEntity
 import com.biskyt.mypodplayer.work.Jobs
+import com.biskyt.mypodplayer.work.partFiles
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,8 +39,15 @@ class AppContainer(
     val settings = SettingsRepository(context)
     val jobs = Jobs(context)
     val queue = QueueRepository(db)
-    val speech = SpeechTranscriber(context)
-    val analyzer = Analyzer(db, http, speech) { settings.current().speechOnDevice }
+    val whisperFiles = WhisperFiles(context)
+    val analyzer = Analyzer(
+        db,
+        http,
+        WhisperTranscriber(context, whisperFiles),
+        whisperFiles,
+        whisperOn = { settings.current().whisper },
+        fetchModel = { jobs.downloadModel() },
+    )
     val feeds = FeedRepository(db, http, queue, { settings.current().showDefaults }) { topUpDownloads(it) }
     val directory = Directory(http)
     val adCheck = AdCheck(db, http)
@@ -68,8 +78,10 @@ class AppContainer(
     suspend fun deleteDownload(episodeId: Long, byUser: Boolean = false) {
         jobs.cancelDownload(episodeId)
         val episode = db.episodes().get(episodeId) ?: return
-        episode.filePath?.let { File(it).delete() }
         db.episodes().setDownload(episodeId, if (byUser) DownloadState.REMOVED else DownloadState.NONE, 0, null)
+        episode.filePath?.let { File(it).delete() }
+        // A download that stopped part-way keeps its part and size files: they go too.
+        partFiles(context, episodeId).forEach { it.delete() }
     }
 
     /**
@@ -81,11 +93,12 @@ class AppContainer(
         val shows = db.shows().subscribed().filter { it.autoDownload && (showIds == null || it.id in showIds) }
         if (shows.isEmpty()) return
         val queued = queue.ids()
+        val now = System.currentTimeMillis()
         val episodes = db.episodes().briefs(shows.map { it.id }).groupBy { it.showId }
         val wanted = shows.flatMap { show ->
             val briefs = episodes[show.id].orEmpty()
             val ready = ready(briefs, queued, show)
-            briefs.filter { it.id in ready && it.download !in NOT_AGAIN }.map { it.id }
+            briefs.filter { it.id in ready && it.wantsDownload(now) }.map { it.id }
         }
         if (wanted.isNotEmpty()) download(wanted)
     }
@@ -172,7 +185,11 @@ class AppContainer(
 }
 
 /**
- * Download states that a top-up leaves as they are: the file is on the phone or on its way, it failed all its tries,
- * or the user deleted it. The user can download it again from the episode's menu.
+ * True when the top-up must start this episode's download: it has none, or it failed all its tries more than
+ * [RETRY_FAILED_MS] ago. A download that the user deleted (REMOVED) stays deleted.
  */
-private val NOT_AGAIN = setOf(DownloadState.DONE, DownloadState.QUEUED, DownloadState.RUNNING, DownloadState.FAILED, DownloadState.REMOVED)
+private fun EpisodeBrief.wantsDownload(now: Long) = when (download) {
+    DownloadState.NONE -> true
+    DownloadState.FAILED -> (failedAt ?: 0) < now - RETRY_FAILED_MS
+    else -> false
+}

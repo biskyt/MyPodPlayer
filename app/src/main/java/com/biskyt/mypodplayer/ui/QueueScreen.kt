@@ -89,7 +89,7 @@ fun QueueScreen(container: AppContainer, connection: PlayerConnection, actionsFo
                 } else {
                     IconButton(onClick = {
                         container.jobs.checkNow()
-                        message("Checking for new episodes")
+                        message("The app checks for new episodes")
                     }) { Icon(Icons.Rounded.Refresh, "Check for new episodes") }
                 }
             },

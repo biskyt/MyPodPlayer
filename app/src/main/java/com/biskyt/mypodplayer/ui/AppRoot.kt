@@ -45,7 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,16 +80,14 @@ enum class Tab(val label: String, val icon: ImageVector) {
  */
 @Composable
 fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
-    var tab by rememberSaveable { mutableStateOf(Tab.QUEUE) }
-    var showId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var playerOpen by rememberSaveable { mutableStateOf(false) }
+    val nav = rememberNav()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value.toInt() }
     val wide = width >= RAIL_DP
     val twoPanes = width >= TWO_PANES_DP
     val playingId by connection.playingId.collectAsState()
-    val playerBeside = playerBeside(twoPanes, tab, showId, playingId)
+    val playerBeside = playerBeside(twoPanes, nav.tab, nav.showId, playingId)
 
     val message: (String) -> Unit = { text -> scope.launch { snackbar.showSnackbar(text) } }
     LaunchedEffect(Unit) {
@@ -102,48 +100,40 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
             if (result == SnackbarResult.ActionPerformed) connection.seekTo(skip.segment.startMs)
         }
     }
-    BackHandler(enabled = playerOpen || showId != null || tab != Tab.QUEUE) {
-        when {
-            playerOpen -> playerOpen = false
-            showId != null -> showId = null
-            else -> tab = Tab.QUEUE
-        }
-    }
+    BackHandler(enabled = nav.canGoBack) { nav.back() }
     var about by remember { mutableStateOf<EpisodeRow?>(null) }
-    val actions = rememberEpisodeActions(container, connection, message, about = { about = it }) { id ->
-        showId = id
-        // In two panes, a show opens beside the grid of shows.
-        if (twoPanes) tab = Tab.LIBRARY
-    }
+    val openShow: (Long) -> Unit = { nav.openShow(it, twoPanes) }
+    val actions = rememberEpisodeActions(container, connection, message, about = { about = it }, openShow = openShow)
 
-    CompositionLocalProvider(LocalMessage provides message) {
+    CompositionLocalProvider(LocalMessage provides message, LocalOpenEpisode provides { nav.episodeId = it }) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 if (!wide) {
                     Column {
-                        if (!playerOpen) MiniPlayer(container, connection) { playerOpen = true }
-                        TabBar(tab, showId == null) {
-                            tab = it
-                            showId = null
-                            playerOpen = false
-                        }
+                        if (!nav.playerOpen) MiniPlayer(container, connection) { nav.playerOpen = true }
+                        TabBar(nav.tab, nav.showId == null, nav::select)
                     }
                 }
             },
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding).windowInsetsPadding(if (wide) WindowInsets.safeDrawing else WindowInsets(0))) {
                 if (wide) {
-                    TabRail(tab, showId == null) {
-                        tab = it
-                        showId = null
-                    }
+                    TabRail(nav.tab, nav.showId == null, nav::select)
                 }
                 Column(Modifier.weight(1f)) {
                     Box(Modifier.weight(1f)) {
-                        TabContent(container, connection, tab, showId, twoPanes, actions, onShow = { showId = it }, onTab = { tab = it })
+                        val episode: (@Composable () -> Unit)? = nav.episodeId?.let { id ->
+                            { EpisodeScreen(container, connection, id, actions, onShow = openShow) { nav.episodeId = null } }
+                        }
+                        // An open episode fills the content area; in two panes on Podcasts, it takes the open podcast's place.
+                        if (episode != null && !(twoPanes && nav.tab == Tab.LIBRARY)) {
+                            episode()
+                        } else {
+                            TabContent(container, connection, nav, twoPanes, actions, episode)
+                        }
                     }
-                    if (wide && !playerBeside && !playerOpen) MiniPlayer(container, connection) { playerOpen = true }
+                    if (wide && !playerBeside && !nav.playerOpen) MiniPlayer(container, connection) { nav.playerOpen = true }
                 }
                 if (playerBeside) {
                     VerticalDivider()
@@ -154,13 +144,13 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
             }
         }
         AnimatedVisibility(
-            visible = playerOpen && !playerBeside,
+            visible = nav.playerOpen && !playerBeside,
             enter = slideInVertically { it },
             exit = slideOutVertically { it },
         ) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                 Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
-                    PlayerScreen(container, connection) { playerOpen = false }
+                    PlayerScreen(container, connection) { nav.playerOpen = false }
                 }
             }
         }
@@ -182,13 +172,16 @@ const val READABLE_DP = 720
 private fun TabContent(
     container: AppContainer,
     connection: PlayerConnection,
-    tab: Tab,
-    showId: Long?,
+    nav: Nav,
     twoPanes: Boolean,
     actions: (EpisodeRow) -> List<EpisodeAction>,
-    onShow: (Long?) -> Unit,
-    onTab: (Tab) -> Unit,
+    /** In two panes, an open episode takes the open podcast's place. */
+    episode: @Composable (() -> Unit)?,
 ) {
+    val tab = nav.tab
+    val showId = nav.showId
+    val onShow: (Long?) -> Unit = { nav.showId = it }
+    val onTab: (Tab) -> Unit = { nav.tab = it }
     when {
         twoPanes && tab == Tab.LIBRARY -> Row {
             Box(Modifier.weight(0.42f)) {
@@ -196,7 +189,9 @@ private fun TabContent(
             }
             VerticalDivider()
             Box(Modifier.weight(0.58f)) {
-                if (showId != null) {
+                if (episode != null) {
+                    episode()
+                } else if (showId != null) {
                     ShowScreen(container, connection, showId, actions) { onShow(null) }
                 } else {
                     EmptyPane("Choose a podcast to see its episodes")
@@ -276,6 +271,9 @@ private fun rememberEpisodeActions(
     openShow: (Long) -> Unit,
 ): (EpisodeRow) -> List<EpisodeAction> {
     val scope = rememberCoroutineScope()
+    // The menu is made once: it reads the latest callbacks, which change when the screen turns.
+    val currentOpenShow by rememberUpdatedState(openShow)
+    val currentAbout by rememberUpdatedState(about)
     return remember(container, connection) {
         { row ->
             /** An action that needs the whole episode, read when it runs. */
@@ -292,6 +290,9 @@ private fun rememberEpisodeActions(
                 add(withEpisode("Add to the rotation") { container.queue.addByRule(it) })
                 add(withEpisode("Add to the end") { container.queue.playLast(it) })
                 add(EpisodeAction("Remove from the queue") { scope.launch { container.queue.remove(row.id) } })
+                row.failureReason?.let { why ->
+                    add(EpisodeAction("Why the download failed") { message(why) })
+                }
                 if (row.download in listOf(DownloadState.NONE, DownloadState.FAILED, DownloadState.REMOVED)) {
                     add(EpisodeAction("Download") { scope.launch { container.download(listOf(row.id)) } })
                 } else {
@@ -313,9 +314,9 @@ private fun rememberEpisodeActions(
                     }
                 )
                 if (row.analysis == AnalysisState.DONE || row.analysis == AnalysisState.FAILED) {
-                    add(EpisodeAction("About the last scan") { about(row) })
+                    add(EpisodeAction("About the last scan") { currentAbout(row) })
                 }
-                add(EpisodeAction("Go to the show") { openShow(row.showId) })
+                add(EpisodeAction("Go to the podcast", toShow = true) { currentOpenShow(row.showId) })
             }
         }
     }

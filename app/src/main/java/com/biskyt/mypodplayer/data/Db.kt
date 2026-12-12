@@ -61,6 +61,9 @@ data class ShowEntity(
     val rule get() = ShowRule(queueMode, queuePosition, maxInQueue, replaceOlder)
 }
 
+/** A download that failed all its tries is tried again by the next top-up after this time: 6 hours. */
+const val RETRY_FAILED_MS = 6 * 3_600_000L
+
 /** The episodes that a podcast keeps downloaded unless the user chooses another number. */
 const val DEFAULT_KEEP = 3
 
@@ -104,6 +107,9 @@ data class EpisodeEntity(
     val downloadedBytes: Long = 0,
     /** The download used "Request without ad insertion" (the host took that request). */
     @ColumnInfo(defaultValue = "0") val requestWithoutAds: Boolean = false,
+    /** Why the last download failed, and when: the top-up tries a failed download again after [RETRY_FAILED_MS]. */
+    val downloadError: String? = null,
+    val failedAt: Long? = null,
     val analysis: AnalysisState = AnalysisState.NONE,
     /** While a check runs: its step. After it: the time of each step, and why a step failed. */
     val analysisNote: String? = null,
@@ -116,7 +122,14 @@ data class EpisodeEntity(
 data class QueueEntry(@PrimaryKey val episodeId: Long, val position: Int)
 
 /** What the queue and the downloads need of an episode. */
-data class EpisodeBrief(val id: Long, val showId: Long, val publishedAt: Long, val played: Boolean, val download: DownloadState) {
+data class EpisodeBrief(
+    val id: Long,
+    val showId: Long,
+    val publishedAt: Long,
+    val played: Boolean,
+    val download: DownloadState,
+    val failedAt: Long?,
+) {
     fun forCatchUp() = CatchUpEpisode(id, publishedAt, played)
 }
 
@@ -135,12 +148,16 @@ data class EpisodeRow(
     val download: DownloadState,
     val downloadedBytes: Long,
     val sizeBytes: Long?,
+    val downloadError: String?,
     val analysis: AnalysisState,
     val analysisNote: String?,
     val analysisProgress: Float,
     val segments: List<Segment>,
 ) {
     val art get() = imageUrl ?: showImageUrl
+
+    /** Why the last download failed, while it stays failed. */
+    val failureReason get() = downloadError?.takeIf { download == DownloadState.FAILED }
 }
 
 class Converters {
@@ -164,7 +181,7 @@ class Converters {
 
 private const val ROW = """
     SELECT e.id, e.showId, e.title, s.title AS showTitle, e.imageUrl, s.imageUrl AS showImageUrl, e.publishedAt,
-    e.durationMs, e.positionMs, e.played, e.download, e.downloadedBytes, e.sizeBytes, e.analysis, e.analysisNote, e.analysisProgress, e.segments
+    e.durationMs, e.positionMs, e.played, e.download, e.downloadedBytes, e.sizeBytes, e.downloadError, e.analysis, e.analysisNote, e.analysisProgress, e.segments
     FROM episode e JOIN show s ON s.id = e.showId
 """
 
@@ -210,7 +227,7 @@ interface EpisodeDao {
     suspend fun forShow(showId: Long): List<EpisodeEntity>
 
     /** Only what the queue and the downloads need of each episode: no descriptions and no found parts. */
-    @Query("SELECT id, showId, publishedAt, played, download FROM episode WHERE showId IN (:showIds)")
+    @Query("SELECT id, showId, publishedAt, played, download, failedAt FROM episode WHERE showId IN (:showIds)")
     suspend fun briefs(showIds: List<Long>): List<EpisodeBrief>
 
     @Query("SELECT COUNT(*) FROM episode WHERE showId = :showId AND download = 'DONE'")
@@ -248,6 +265,22 @@ interface EpisodeDao {
 
     @Query("UPDATE episode SET download = :state, downloadedBytes = :bytes, filePath = :path WHERE id = :id")
     suspend fun setDownload(id: Long, state: DownloadState, bytes: Long, path: String?)
+
+    /** A download's bytes so far, only while it runs: a delete by the user during the download must stay. */
+    @Query("UPDATE episode SET downloadedBytes = :bytes WHERE id = :id AND download = 'RUNNING'")
+    suspend fun setDownloadProgress(id: Long, bytes: Long)
+
+    /** A stopped download waits for its next try, only while it runs: a delete by the user must stay. */
+    @Query("UPDATE episode SET download = 'QUEUED', downloadedBytes = :bytes WHERE id = :id AND download = 'RUNNING'")
+    suspend fun requeue(id: Long, bytes: Long)
+
+    @Query(
+        "UPDATE episode SET download = 'DONE', downloadedBytes = :bytes, filePath = :path, downloadError = NULL, failedAt = NULL WHERE id = :id"
+    )
+    suspend fun setDownloaded(id: Long, bytes: Long, path: String)
+
+    @Query("UPDATE episode SET download = 'FAILED', downloadedBytes = 0, downloadError = :error, failedAt = :at WHERE id = :id")
+    suspend fun setDownloadFailed(id: Long, error: String, at: Long)
 
     @Query("UPDATE episode SET requestWithoutAds = :value WHERE id = :id")
     suspend fun setRequestWithoutAds(id: Long, value: Boolean)
@@ -292,10 +325,14 @@ interface QueueDao {
 
 @Database(
     entities = [ShowEntity::class, EpisodeEntity::class, QueueEntry::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
-    // 2: each show's play order (newest or oldest unplayed first), from the column's default.
-    autoMigrations = [AutoMigration(from = 1, to = 2, spec = PodDatabase.To2::class)],
+    autoMigrations = [
+        // 2: each show's play order (newest or oldest unplayed first), from the column's default.
+        AutoMigration(from = 1, to = 2, spec = PodDatabase.To2::class),
+        // 3: why a download failed, and when.
+        AutoMigration(from = 2, to = 3),
+    ],
 )
 @TypeConverters(Converters::class)
 abstract class PodDatabase : RoomDatabase() {

@@ -19,9 +19,12 @@ dependencies {
     api(libs.serialization.json)
     // Android has org.xmlpull in the framework. kxml2 gives the same API to the JVM tests.
     compileOnly(libs.kxml2)
+    // ONNX Runtime's Java API is the same on Android (the app's onnxruntime-android-qnn) and on a desktop JVM (tests).
+    compileOnly(libs.onnxruntime.jvm)
 
     testImplementation(libs.junit)
     testImplementation(libs.kxml2)
+    testImplementation(libs.onnxruntime.jvm)
 }
 
 // Core runs on Android, but lint does not check API levels in a plain JVM module. Check core's classes against the

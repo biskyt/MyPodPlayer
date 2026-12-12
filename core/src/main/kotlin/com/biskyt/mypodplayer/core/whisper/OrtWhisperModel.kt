@@ -1,0 +1,147 @@
+package com.biskyt.mypodplayer.core.whisper
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import java.io.File
+import java.nio.Buffer
+import java.nio.FloatBuffer
+import java.nio.LongBuffer
+
+/**
+ * Runs Whisper's two ONNX models with ONNX Runtime. The encoder (most of the work) runs on the phone's NPU through
+ * Qualcomm's QNN provider when the phone has one and the model loads there, else on the CPU. The decoder runs on the
+ * CPU: it makes one token at a time, which suits the CPU. [engine] says where the encoder runs.
+ *
+ * The first NPU run compiles the encoder for the chip, which takes a while. The compiled form is kept in [cacheDir],
+ * so that later runs start at once.
+ */
+class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cacheDir: File, threads: Int = 4) :
+    WhisperModel,
+    AutoCloseable {
+    private val env = OrtEnvironment.getEnvironment()
+
+    /** "NPU" or "CPU": where the encoder runs. */
+    val engine: String
+    private val encoder: OrtSession
+    private val decoder: OrtSession
+
+    init {
+        val npu = if (useNpu) npuEncoder(encoderFile, File(cacheDir, "whisper-encoder-npu.onnx")) else null
+        encoder = npu ?: env.createSession(encoderFile.path, cpuOptions(threads))
+        engine = if (npu != null) "NPU" else "CPU"
+        // A decoder that cannot load must not leave the encoder's native memory behind.
+        decoder = try {
+            env.createSession(decoderFile.path, cpuOptions(threads))
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            encoder.close()
+            throw e
+        }
+    }
+
+    private val pastNames = decoder.inputNames.filter { it.startsWith("past_key_values") }
+
+    /**
+     * The encoder on the NPU, or null. A compiled form from an earlier run loads at once. Without one, or when it does
+     * not load (another chip or driver), the encoder is compiled again and its compiled form is kept in [compiled].
+     * ONNX Runtime refuses to write over a compiled form that is there, so a bad one is deleted first.
+     */
+    private fun npuEncoder(encoderFile: File, compiled: File): OrtSession? {
+        if (compiled.exists()) {
+            runCatching { env.createSession(compiled.path, npuOptions(keepIn = null)) }.getOrNull()?.let { return it }
+            compiled.delete()
+        }
+        return runCatching { env.createSession(encoderFile.path, npuOptions(keepIn = compiled)) }
+            .onFailure { compiled.delete() }
+            .getOrNull()
+    }
+
+    /** QNN on the NPU. With [keepIn], ONNX Runtime keeps the compiled form there. */
+    private fun npuOptions(keepIn: File?) = OrtSession.SessionOptions().apply {
+        addQnn(
+            mapOf(
+                "backend_path" to "libQnnHtp.so",
+                "htp_performance_mode" to "burst",
+                // The model is in 32-bit floats. The NPU works in 16-bit floats, which Whisper's results allow.
+                "enable_htp_fp16_precision" to "1",
+            ),
+        )
+        // Keep the compiled form for the chip, so that it is compiled once.
+        keepIn?.let {
+            addConfigEntry("ep.context_enable", "1")
+            addConfigEntry("ep.context_file_path", it.path)
+        }
+        // A node that the NPU cannot run must not go to the CPU in secret: then the CPU session is used, and says so.
+        addConfigEntry("session.disable_cpu_ep_fallback", "1")
+    }
+
+    private fun cpuOptions(threads: Int) = OrtSession.SessionOptions().apply {
+        setIntraOpNumThreads(threads)
+        runCatching { addXnnpack(mapOf("intra_op_num_threads" to threads.toString())) }
+    }
+
+    override fun start(features: FloatArray): WhisperModel.Decoding {
+        val hidden = OnnxTensor.createTensor(
+            env,
+            FloatBuffer.wrap(features),
+            longArrayOf(1, LogMel.BANDS.toLong(), LogMel.FRAMES.toLong()),
+        ).use { input -> encoder.run(mapOf("input_features" to input)) }
+        return Decoding(hidden)
+    }
+
+    /** One window's decoding: it keeps the encoder's output and the decoder's cache from step to step. */
+    private inner class Decoding(private val encoderResult: OrtSession.Result) : WhisperModel.Decoding {
+        private val hidden = encoderResult.get(0) as OnnxTensor
+        private val empty = OnnxTensor.createTensor(env, FloatBuffer.allocate(0), longArrayOf(1, HEADS, 0, HEAD_SIZE))
+        private var past: OrtSession.Result? = null
+        private var first: OrtSession.Result? = null
+
+        override fun next(token: Int): FloatArray {
+            val ids = OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(token.toLong())), longArrayOf(1, 1))
+            val useCache = OnnxTensor.createTensor(env, booleanArrayOf(past != null))
+            val inputs = HashMap<String, OnnxTensor>()
+            inputs["input_ids"] = ids
+            inputs["encoder_hidden_states"] = hidden
+            inputs["use_cache_branch"] = useCache
+            for (name in pastNames) inputs[name] = pastTensor(name)
+            val result = decoder.run(inputs)
+            ids.close()
+            useCache.close()
+            // The cross-attention cache comes from the first step only, and stays for the whole window.
+            // The last step's result goes, unless it is the first one, which holds that cache.
+            if (first == null) first = result else past?.takeIf { it !== first }?.close()
+            past = result
+            val logits = result.get(0) as OnnxTensor
+            val all = logits.floatBuffer
+            val out = FloatArray(Tokens.VOCABULARY)
+            // Through Buffer: FloatBuffer's own position() is newer than Android 8, and crashes there.
+            (all as Buffer).position(all.limit() - Tokens.VOCABULARY)
+            all.get(out)
+            return out
+        }
+
+        /** The cache for an input: the decoder's own from the last step, the encoder's from the first step. */
+        private fun pastTensor(name: String): OnnxTensor {
+            val output = name.replace("past_key_values", "present")
+            val source = if (".encoder." in name) first else past
+            return source?.get(output)?.orElse(null) as OnnxTensor? ?: empty
+        }
+
+        override fun close() {
+            if (past !== first) past?.close()
+            first?.close()
+            empty.close()
+            encoderResult.close()
+        }
+    }
+
+    override fun close() {
+        encoder.close()
+        decoder.close()
+    }
+
+    private companion object {
+        const val HEADS = 8L
+        const val HEAD_SIZE = 64L
+    }
+}

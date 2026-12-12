@@ -9,15 +9,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +44,7 @@ import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.queue.PlayOrder
 import com.biskyt.mypodplayer.data.EpisodeRow
 import com.biskyt.mypodplayer.player.PlayerConnection
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -55,6 +59,7 @@ fun ShowScreen(
     val show by remember(showId) { container.db.shows().observe(showId) }.collectAsState(initial = null)
     val episodes by remember(showId) { container.db.episodes().observeRows(showId) }.collectAsState(initial = emptyList())
     val playingId by connection.playingId.collectAsState()
+    val hidePlayed by remember { container.settings.settings.map { it.hidePlayed } }.collectAsState(initial = false)
     var settings by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
@@ -108,8 +113,18 @@ fun ShowScreen(
                     OutlinedButton(onClick = { confirmRemove = true }) { Text("Unsubscribe") }
                 }
             }
+            item {
+                FilterChip(
+                    selected = hidePlayed,
+                    onClick = { scope.launch { container.settings.update { it.copy(hidePlayed = !hidePlayed) } } },
+                    label = { Text("Hide played") },
+                    leadingIcon = if (hidePlayed) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
             // The list follows the show's order: oldest first when catching up.
-            val ordered = if (s.playOrder == PlayOrder.OLDEST_FIRST) episodes.asReversed() else episodes
+            val shown = if (hidePlayed) episodes.filterNot { it.played } else episodes
+            val ordered = if (s.playOrder == PlayOrder.OLDEST_FIRST) shown.asReversed() else shown
             items(ordered, key = { it.id }) { row ->
                 EpisodeCard(
                     row = row,
