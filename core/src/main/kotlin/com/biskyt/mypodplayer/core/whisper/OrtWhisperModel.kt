@@ -23,7 +23,7 @@ class OrtWhisperModel(
     useNpu: Boolean,
     cacheDir: File,
     threads: Int = 4,
-    /** More QNN options, such as the chip's numbers (`soc_model`, `htp_arch`). */
+    /** More QNN options, such as `backend_path` with QNN's library by its full path. */
     private val qnnOptions: Map<String, String> = emptyMap(),
 ) : WhisperModel {
     // INFO, so that QNN's details (such as how many steps it took) reach the system log, which the scan log copies.
@@ -41,7 +41,8 @@ class OrtWhisperModel(
     init {
         // Each model, and each set of QNN options, has its own compiled form. The name of the first builds goes.
         File(cacheDir, COMPILED).delete()
-        val options = qnnOptions.entries.joinToString("") { "-${it.key}${it.value}" }
+        // A value can be a path: only its last part goes in the file's name.
+        val options = qnnOptions.entries.joinToString("") { "-${it.key}-${it.value.substringAfterLast('/')}" }
         val compiled = File(cacheDir, "${encoderFile.parentFile?.name}$options-$COMPILED")
         val npu = if (useNpu) npuEncoder(encoderFile, compiled) else null
         encoder = npu?.first ?: env.createSession(encoderFile.path, cpuOptions(threads))

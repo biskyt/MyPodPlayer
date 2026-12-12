@@ -29,7 +29,8 @@ class CtcModel(modelFile: File, vocabJson: String, threads: Int = 4) : AutoClose
     fun transcribe(pcm: FloatArray, startMs: Long, progress: (Float) -> Unit = {}): List<Cue> {
         val cues = mutableListOf<Cue>()
         var offset = 0
-        while (offset < pcm.size) {
+        // Less than half a second at the end is not worth a window (a few samples failed in the model's first layers).
+        while (offset < pcm.size - MIN_WINDOW) {
             val window = pcm.copyOfRange(offset, minOf(pcm.size, offset + WINDOW))
             cues += lines(words(window), startMs + offset * 1000L / LogMel.RATE)
             offset += WINDOW
@@ -89,6 +90,9 @@ class CtcModel(modelFile: File, vocabJson: String, threads: Int = 4) : AutoClose
     private companion object {
         /** 30 s windows, as Whisper's. */
         const val WINDOW = 30 * LogMel.RATE
+
+        /** Half a second: a shorter piece at the end is not worth a window. */
+        const val MIN_WINDOW = LogMel.RATE / 2
 
         /** The model gives one output for each 320 samples: 20 ms. */
         const val FRAME_MS = 20L

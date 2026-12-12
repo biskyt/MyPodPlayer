@@ -116,17 +116,40 @@ class WhisperTranscriber(
     /** A transcript, and where its model ran: "NPU", "NPU and CPU" or "CPU". */
     data class Transcribed(val cues: List<Cue>, val engine: String)
 
-    /**
-     * Tells Qualcomm's NPU driver where the app's NPU libraries are. The driver loads a part of QNN (the "skel"
-     * library, such as libQnnHtpV75Skel.so) on the NPU itself, and finds it only in the folders of ADSP_LIBRARY_PATH.
-     * Without the app's own folder there, the NPU does not start, and Whisper runs on the CPU.
-     */
-    private val npuPathSet: Unit by lazy { npuLibraries() }
+    /** How the app sets QNN up. The speech test tries each way; scans use the one that opened the NPU until the app stops. */
+    @Volatile var npuSetup: NpuSetup = NpuSetup.ONNX_RUNTIME_PATH
 
-    private fun npuLibraries() {
-        val folders = listOf(context.applicationInfo.nativeLibraryDir) + SYSTEM_DSP_FOLDERS
-        runCatching { Os.setenv("ADSP_LIBRARY_PATH", folders.joinToString(";"), true) }
-            .onFailure { log("ADSP_LIBRARY_PATH could not be set: ${it.message}") }
+    /**
+     * Sets [setup] up for the next QNN session, and gives its QNN options. ADSP_LIBRARY_PATH says where the NPU's
+     * driver finds QNN's "skel" library, which runs on the NPU itself. With none, ONNX Runtime sets its own; it warned
+     * that the app's own setting "may cause the HTP backend to fail" (speech test, 2026-12-12).
+     */
+    private fun prepare(setup: NpuSetup): Map<String, String> {
+        val libraries = context.applicationInfo.nativeLibraryDir
+        runCatching {
+            if (setup == NpuSetup.APP_PATH) {
+                Os.setenv("ADSP_LIBRARY_PATH", (listOf(libraries) + SYSTEM_DSP_FOLDERS).joinToString(";"), true)
+            } else {
+                Os.unsetenv("ADSP_LIBRARY_PATH")
+            }
+        }.onFailure { log("ADSP_LIBRARY_PATH could not be changed: ${it.message}") }
+        return if (setup == NpuSetup.FULL_PATH) mapOf("backend_path" to "$libraries/libQnnHtp.so") else emptyMap()
+    }
+
+    /**
+     * True when Qualcomm's Whisper-Tiny opens on the NPU with [setup]: the speech test's NPU check. Its files must be on
+     * the phone. When it does not open, [log] gets why, with the system log's QNN lines.
+     */
+    fun opensNpu(setup: NpuSetup, log: (String) -> Unit): Boolean {
+        val f = files.getValue(SpeechModel.QUALCOMM_TINY)
+        return try {
+            QnnWhisperModel(f.file(WhisperFiles.QNN_ENCODER), f.file(WhisperFiles.QNN_DECODER), prepare(setup)).close()
+            true
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            log("${setup.label}: ${e.message ?: e.javaClass.simpleName}")
+            logNpuLines(log)
+            false
+        }
     }
 
     /**
@@ -151,14 +174,12 @@ class WhisperTranscriber(
     private class Opened(val engine: String, val model: AutoCloseable, val cues: (FloatArray, Long, (Float) -> Unit) -> List<Cue>)
 
     /**
-     * Opens [speech]'s model. [chipNumbers] gives QNN the chip's numbers, where the app knows them ([QnnChip]). When a
-     * model does not start on the NPU, the log says why, with the system log's NPU lines. A Qualcomm model that does
-     * not start at all fails, with the same lines.
+     * Opens [speech]'s model, with [npuSetup] for the NPU. When a model does not start on the NPU, the log says why,
+     * with the system log's NPU lines. A Qualcomm model that does not start at all fails, with the same lines.
      */
-    private fun open(speech: SpeechModel, chipNumbers: Boolean, log: (String) -> Unit): Opened {
+    private fun open(speech: SpeechModel, log: (String) -> Unit): Opened {
         val f = files.getValue(speech)
-        npuPathSet
-        val qnn = if (chipNumbers) QnnChip.options() else emptyMap()
+        val qnn = if (speech.onNpu) prepare(npuSetup) else emptyMap()
         val opening = System.currentTimeMillis()
         val vocab = f.file(WhisperFiles.VOCAB).readText()
         val opened = try {
@@ -181,7 +202,7 @@ class WhisperTranscriber(
         }
         log(
             "${speech.label} is ready on the ${opened.engine} after ${seconds(opening)}" +
-                if (qnn.isEmpty()) "" else " (chip's numbers: $qnn)"
+                if (qnn.isEmpty()) "" else " (QNN: $qnn)"
         )
         ((opened.model as? OrtWhisperModel)?.npuError)?.let { error ->
             log("The NPU did not start: $error")
@@ -197,18 +218,16 @@ class WhisperTranscriber(
 
     /**
      * The cues of each range of [file] (in ms), made with [speech]'s model. [progress] gets how far the whole job is,
-     * from 0 to 1. [log] gets each step's time. [chipNumbers]: see [open].
+     * from 0 to 1. [log] gets each step's time.
      */
-    @Suppress("LongParameterList")
     fun transcribe(
         file: File,
         ranges: List<LongRange>,
         speech: SpeechModel,
-        chipNumbers: Boolean = true,
         log: (String) -> Unit = this.log,
         progress: (Float) -> Unit,
     ): Transcribed {
-        val opened = open(speech, chipNumbers, log)
+        val opened = open(speech, log)
         return opened.model.use {
             val total = ranges.sumOf { it.last - it.first }.coerceAtLeast(1)
             var done = 0L
@@ -256,24 +275,9 @@ private val ERROR_LINE = Regex("^[WE]/")
 /** The most system log lines that a failed NPU start adds to the scan log. */
 private const val MAX_SYSTEM_LINES = 60
 
-/**
- * The QNN options that name the phone's chip, where the app knows them. Given these, QNN does not ask the phone for
- * the chip's details. On the owner's Fold 6 (Android 17), QNN could not make its NPU device without them: "Failed to
- * create device. Error: QNN_DEVICE_ERROR_INVALID_CONFIG" (speech test, 2026-12-12). The numbers come from Qualcomm's
- * own model files for the chip (metadata.json: soc_model 57, htp_version 75 for the SM8650).
- */
-object QnnChip {
-    private val known = mapOf("SM8650" to ("57" to "75"))
-
-    fun options(): Map<String, String> {
-        val soc = if (android.os.Build.VERSION.SDK_INT >=
-            android.os.Build.VERSION_CODES.S
-        ) {
-            android.os.Build.SOC_MODEL
-        } else {
-            return emptyMap()
-        }
-        val (model, arch) = known[soc] ?: return emptyMap()
-        return mapOf("soc_model" to model, "htp_arch" to arch)
-    }
+/** The ways to set QNN up that the speech test tries, in this order. */
+enum class NpuSetup(val label: String) {
+    ONNX_RUNTIME_PATH("A: ONNX Runtime's own library path"),
+    FULL_PATH("B: QNN's library by its full path"),
+    APP_PATH("C: the app's own ADSP_LIBRARY_PATH"),
 }

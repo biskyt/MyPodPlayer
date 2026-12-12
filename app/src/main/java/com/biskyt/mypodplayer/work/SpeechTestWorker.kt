@@ -8,6 +8,7 @@ import androidx.work.workDataOf
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.BuildConfig
 import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.analysis.NpuSetup
 import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.data.get
@@ -57,15 +58,13 @@ class SpeechTestWorker(context: Context, params: WorkerParameters) : CoroutineWo
             }
             val clip = clip(c.http)
             line("Audio: the first ${CLIP_MS / 1000} s of \"$TITLE\" (${clip.length() / 1024} KB)")
-            // Each NPU model runs with QNN's own settings, then with the chip's numbers given to it.
-            val runs = ready.flatMap { model -> if (model.onNpu) listOf(model to false, model to true) else listOf(model to false) }
-            for ((model, chip) in runs) {
-                val name = model.label + if (chip) ", with the chip's numbers" else ""
+            if (SpeechModel.QUALCOMM_TINY in ready) summary += npuCheck(c, ::line)
+            for (model in ready) {
                 line("")
-                line("== $name")
-                setProgress(workDataOf(PART to name))
-                Foreground.show(this, Foreground.TEST_NOTE, "Speech test: $name")
-                summary += testModel(c, clip, model, chip, ::line).let { "$name: $it" }
+                line("== ${model.label}")
+                setProgress(workDataOf(PART to model.label))
+                Foreground.show(this, Foreground.TEST_NOTE, "Speech test: ${model.label}")
+                summary += testModel(c, clip, model, ::line).let { "${model.label}: $it" }
             }
             line("")
             line("== Summary (estimates for a 1-hour episode: the whole of it, and the first and last 10 minutes only)")
@@ -82,12 +81,27 @@ class SpeechTestWorker(context: Context, params: WorkerParameters) : CoroutineWo
         return Result.success()
     }
 
+    /**
+     * The NPU check: each way to set QNN up opens Qualcomm's Whisper-Tiny. The models then use the first way that opened
+     * the NPU, else the first way. Gives the summary line.
+     */
+    private suspend fun npuCheck(c: AppContainer, line: (String) -> Unit): String {
+        line("")
+        line("== NPU check")
+        setProgress(workDataOf(PART to "NPU check"))
+        val works = NpuSetup.entries.filter { setup ->
+            c.whisper.opensNpu(setup, line).also { line("${setup.label}: ${if (it) "opens the NPU" else "does not open the NPU"}") }
+        }
+        c.whisper.npuSetup = works.firstOrNull() ?: NpuSetup.ONNX_RUNTIME_PATH
+        return "NPU check: " + if (works.isEmpty()) "no way opened the NPU" else works.joinToString { it.label } + " opened it"
+    }
+
     /** Runs [model] on [clip], and gives its summary line: where it ran and how fast, or why it failed. */
-    private suspend fun testModel(c: AppContainer, clip: File, model: SpeechModel, chip: Boolean, line: (String) -> Unit): String {
+    private suspend fun testModel(c: AppContainer, clip: File, model: SpeechModel, line: (String) -> Unit): String {
         val start = System.currentTimeMillis()
         return try {
             val done = c.transcriptGate.withLock {
-                withContext(Dispatchers.Default) { c.whisper.transcribe(clip, listOf(0L..CLIP_MS), model, chip, log = line) { } }
+                withContext(Dispatchers.Default) { c.whisper.transcribe(clip, listOf(0L..CLIP_MS), model, log = line) { } }
             }
             val seconds = (System.currentTimeMillis() - start) / 1000.0
             val perMinute = seconds * MINUTE_MS / CLIP_MS

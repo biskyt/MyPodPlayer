@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Refresh
@@ -106,6 +107,22 @@ fun QueueScreen(container: AppContainer, connection: PlayerConnection, actionsFo
                 }
             },
             actions = {
+                // Scan all is an action, not a filter: it sits in the top bar (the owner, 2026-12-12).
+                IconButton(onClick = {
+                    scope.launch {
+                        val n = container.scanAllDownloads()
+                        message(
+                            if (n == 0) {
+                                "No download waits for a scan"
+                            } else {
+                                "${count(
+                                    n,
+                                    "download"
+                                )} to scan. Scans run one at a time when the phone is ready, for example when it charges"
+                            },
+                        )
+                    }
+                }) { Icon(Icons.AutoMirrored.Rounded.ManageSearch, "Scan all downloads") }
                 IconButton(onClick = {
                     scope.launch {
                         container.queue.tidy()
@@ -137,24 +154,6 @@ fun QueueScreen(container: AppContainer, connection: PlayerConnection, actionsFo
                         label = { Text(if (n == null) f.label else "${f.label} ($n)") },
                     )
                 }
-                AssistChip(
-                    onClick = {
-                        scope.launch {
-                            val n = container.scanAllDownloads()
-                            message(
-                                if (n == 0) {
-                                    "No download waits for a scan"
-                                } else {
-                                    "${count(
-                                        n,
-                                        "download"
-                                    )} to scan. Scans run one at a time when the phone is ready, for example when it charges"
-                                },
-                            )
-                        }
-                    },
-                    label = { Text("Scan all") },
-                )
                 if (scanning > 0) {
                     AssistChip(
                         onClick = {

@@ -23,7 +23,7 @@
 - The next episodes of each show stay downloaded, the queued ones first.
 - Up next is the one list: each download is in it, with its download and scan state.
 - Filters on Up next show the episodes that download or wait for a scan.
-- "Scan all" on Up next puts every download that has no scan in the scan queue.
+- "Scan all" is an icon in Up next's top bar, apart from the filters.
 - "Stop scans" on Up next stops every scan; you can then scan one episode.
 - A scan that Android stopped starts again when the app opens.
 - Settings › Scan log shows what each scan did and how long it took.

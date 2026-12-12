@@ -22,7 +22,7 @@ import java.nio.ShortBuffer
 class QnnWhisperModel(
     encoderFile: File,
     decoderFile: File,
-    /** More QNN options, such as the chip's numbers (`soc_model`, `htp_arch`). */
+    /** More QNN options, such as `backend_path` with QNN's library by its full path. */
     private val qnnOptions: Map<String, String> = emptyMap(),
 ) : WhisperModel {
     private val env = OrtEnvironment.getEnvironment(OrtLoggingLevel.ORT_LOGGING_LEVEL_INFO, "MyPodPlayer")
