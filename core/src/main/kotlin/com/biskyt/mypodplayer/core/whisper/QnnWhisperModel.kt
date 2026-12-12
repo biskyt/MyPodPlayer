@@ -1,0 +1,149 @@
+package com.biskyt.mypodplayer.core.whisper
+
+import ai.onnxruntime.OnnxJavaType
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtLoggingLevel
+import ai.onnxruntime.OrtSession
+import java.io.File
+import java.nio.IntBuffer
+import java.nio.ShortBuffer
+
+/**
+ * Qualcomm's Whisper-Base for its NPU (AI Hub, Apache-2.0): an encoder and a decoder, each compiled for one chip
+ * family (here the Snapdragon 8 Gen 3) and run whole on the NPU through ONNX Runtime's QNN provider. Unlike
+ * [OrtWhisperModel], the decoder also runs on the NPU.
+ *
+ * Its sizes are fixed. The encoder takes one 30 s window (1 x 80 x 3000) and gives each layer's cross-attention cache.
+ * The decoder takes one token at a time, with a self-attention cache of [SELF_LENGTH] places and a mask of
+ * [MASK_LENGTH] that opens one place from the right at each step, as in Qualcomm's own app. Values are 16-bit floats.
+ * A session that has any part off the NPU is refused: then the scan says why.
+ */
+class QnnWhisperModel(encoderFile: File, decoderFile: File) : WhisperModel {
+    private val env = OrtEnvironment.getEnvironment(OrtLoggingLevel.ORT_LOGGING_LEVEL_INFO, "MyPodPlayer")
+
+    override val engine = "NPU"
+    override val tokens = Tokens.MULTILINGUAL
+    override val maxSteps = SELF_LENGTH
+
+    private val encoder = env.createSession(encoderFile.path, options())
+    private val decoder = try {
+        env.createSession(decoderFile.path, options())
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+        encoder.close()
+        throw e
+    }
+
+    /** The empty self-attention caches of the first step, the same for each window. */
+    private val emptyKey = zeros(longArrayOf(HEADS, 1, HEAD_SIZE, SELF_LENGTH.toLong()))
+    private val emptyValue = zeros(longArrayOf(HEADS, 1, SELF_LENGTH.toLong(), HEAD_SIZE))
+
+    private fun options() = OrtSession.SessionOptions().apply {
+        setSessionLogLevel(OrtLoggingLevel.ORT_LOGGING_LEVEL_INFO)
+        addQnn(mapOf("backend_path" to "libQnnHtp.so", "htp_performance_mode" to "burst"))
+        addConfigEntry("session.disable_cpu_ep_fallback", "1")
+    }
+
+    private fun zeros(shape: LongArray): OnnxTensor =
+        OnnxTensor.createTensor(env, ShortBuffer.wrap(ShortArray(shape.fold(1L) { a, b -> a * b }.toInt())), shape, OnnxJavaType.FLOAT16)
+
+    override fun start(features: FloatArray): WhisperModel.Decoding {
+        val half = ShortArray(features.size) { Half.fromFloat(features[it]) }
+        val cross = OnnxTensor.createTensor(env, ShortBuffer.wrap(half), INPUT_SHAPE, OnnxJavaType.FLOAT16).use { input ->
+            encoder.run(mapOf("input_features" to input))
+        }
+        return Decoding(cross)
+    }
+
+    /** One window's decoding: the encoder's caches, and the decoder's self-attention caches from step to step. */
+    private inner class Decoding(private val cross: OrtSession.Result) : WhisperModel.Decoding {
+        private var step = 0
+        private val mask = ShortArray(MASK_LENGTH) { MASKED }
+        private var self: OrtSession.Result? = null
+
+        /** The decoder's inputs: the cross caches are the same at each step, so they go in once. */
+        private val inputs = HashMap<String, OnnxTensor>().apply {
+            for (layer in 0 until LAYERS) {
+                put(CROSS_KEYS[layer], cross.tensor(CROSS_KEYS[layer]))
+                put(CROSS_VALUES[layer], cross.tensor(CROSS_VALUES[layer]))
+            }
+        }
+
+        /** The scores of each step, in one array: [Whisper] reads them before it asks for the next step. */
+        private val scores = FloatArray(tokens.vocabulary)
+
+        override fun next(token: Int): FloatArray {
+            check(step < SELF_LENGTH) { "Qualcomm's decoder takes at most $SELF_LENGTH steps" }
+            mask[MASK_LENGTH - 1 - step] = OPEN
+            val ids = OnnxTensor.createTensor(env, IntBuffer.wrap(intArrayOf(token)), longArrayOf(1, 1))
+            val position = OnnxTensor.createTensor(env, IntBuffer.wrap(intArrayOf(step)), longArrayOf(1))
+            // ONNX Runtime copies a heap buffer when it makes the tensor, so the mask can change after it.
+            val attention = OnnxTensor.createTensor(
+                env,
+                ShortBuffer.wrap(mask),
+                longArrayOf(1, 1, 1, MASK_LENGTH.toLong()),
+                OnnxJavaType.FLOAT16
+            )
+            try {
+                inputs["input_ids"] = ids
+                inputs["position_ids"] = position
+                inputs["attention_mask"] = attention
+                for (layer in 0 until LAYERS) {
+                    inputs[SELF_KEYS_IN[layer]] = self?.tensor(SELF_KEYS_OUT[layer]) ?: emptyKey
+                    inputs[SELF_VALUES_IN[layer]] = self?.tensor(SELF_VALUES_OUT[layer]) ?: emptyValue
+                }
+                val out = decoder.run(inputs)
+                // The new caches replace the old ones, which this run read: they can go now.
+                self?.close()
+                self = out
+                step++
+                val logits = out.tensor("logits").shortBuffer
+                for (i in scores.indices) scores[i] = Half.toFloat(logits.get(i))
+                return scores
+            } finally {
+                ids.close()
+                position.close()
+                attention.close()
+            }
+        }
+
+        override fun close() {
+            self?.close()
+            cross.close()
+        }
+    }
+
+    override fun close() {
+        emptyKey.close()
+        emptyValue.close()
+        encoder.close()
+        decoder.close()
+    }
+
+    private fun OrtSession.Result.tensor(name: String) = get(name).get() as OnnxTensor
+
+    companion object {
+        /** Whisper-Base's decoder: 6 layers of 8 heads of 64. */
+        const val LAYERS = 6
+        const val HEADS = 8L
+        const val HEAD_SIZE = 64L
+
+        /** The decoder's fixed caches: [SELF_LENGTH] past tokens, and a mask one longer (the token of this step). */
+        const val SELF_LENGTH = 199
+        const val MASK_LENGTH = 200
+
+        /** The mask's values, as halves: 0 lets a place be seen, -100 hides it (Qualcomm's MASK_NEG). */
+        val OPEN: Short = Half.fromFloat(0f)
+        val MASKED: Short = Half.fromFloat(-100f)
+
+        private val INPUT_SHAPE = longArrayOf(1, LogMel.BANDS.toLong(), LogMel.FRAMES.toLong())
+
+        /** The cache names of each layer, made once. */
+        private val CROSS_KEYS = Array(LAYERS) { "k_cache_cross_$it" }
+        private val CROSS_VALUES = Array(LAYERS) { "v_cache_cross_$it" }
+        private val SELF_KEYS_IN = Array(LAYERS) { "k_cache_self_${it}_in" }
+        private val SELF_VALUES_IN = Array(LAYERS) { "v_cache_self_${it}_in" }
+        private val SELF_KEYS_OUT = Array(LAYERS) { "k_cache_self_${it}_out" }
+        private val SELF_VALUES_OUT = Array(LAYERS) { "v_cache_self_${it}_out" }
+    }
+}

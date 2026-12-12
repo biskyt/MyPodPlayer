@@ -51,6 +51,7 @@ object Foreground {
 
     const val MODEL_NOTE = 2
     const val SCAN_NOTE = 3
+    const val TEST_NOTE = 4
     private const val DOWNLOADS = 1 shl 29
 
     private fun channel(context: Context) {

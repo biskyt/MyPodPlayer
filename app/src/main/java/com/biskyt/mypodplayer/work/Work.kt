@@ -15,13 +15,16 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.analysis.WhisperFiles
 import com.biskyt.mypodplayer.core.ads.SegmentSource
 import com.biskyt.mypodplayer.core.ads.Segments
+import com.biskyt.mypodplayer.core.ads.Transcript
 import com.biskyt.mypodplayer.core.schedule.DailyTime
 import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.HttpException
+import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.data.get
 import com.biskyt.mypodplayer.data.getAudio
 import java.io.File
@@ -32,6 +35,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -88,12 +93,20 @@ class Jobs(private val context: Context) {
         work.enqueueUniquePeriodicWork(DAILY, policy, request)
     }
 
-    /** Downloads Whisper's model, once, on Wi-Fi. */
-    fun downloadModel() {
+    /** Downloads a speech model, once, on Wi-Fi. */
+    fun downloadModel(model: SpeechModel) {
         val request = OneTimeWorkRequestBuilder<ModelWorker>()
             .setConstraints(network(wifiOnly = true).setRequiresStorageNotLow(true).build())
+            .setInputData(workDataOf(MODEL_NAME to model.name))
             .build()
-        work.enqueueUniqueWork(MODEL, ExistingWorkPolicy.KEEP, request)
+        work.enqueueUniqueWork(modelWork(model), ExistingWorkPolicy.KEEP, request)
+    }
+
+    /** Runs the speech test (see [SpeechTestWorker]): it downloads what it needs itself. */
+    fun testSpeech() {
+        // On Wi-Fi: the test can download both models, about 320 MB.
+        val request = OneTimeWorkRequestBuilder<SpeechTestWorker>().setConstraints(network(wifiOnly = true).build()).build()
+        work.enqueueUniqueWork(SPEECH_TEST, ExistingWorkPolicy.KEEP, request)
     }
 
     fun checkNow() {
@@ -106,7 +119,11 @@ class Jobs(private val context: Context) {
 
         const val SCANS = "scans"
         const val DAILY = "daily-check"
-        const val MODEL = "whisper-model"
+        const val MODEL_NAME = "model"
+        const val SPEECH_TEST = "speech-test"
+
+        /** The download of one speech model: the first model keeps its old name, so that a download that runs goes on. */
+        fun modelWork(model: SpeechModel) = if (model == SpeechModel.WHISPER_BASE_EN) "whisper-model" else "model-${model.name}"
 
         /** The first wait before a try again: 30 s, then 60 s, 2 min, 4 min and so on. */
         const val BACKOFF_S = 30L
@@ -188,9 +205,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 /** Where downloaded episodes go: the app's own storage. */
 internal fun episodesDir(context: Context) = File(context.getExternalFilesDir(null) ?: context.filesDir, "episodes")
 
-/** The part and size files of an episode's download that stopped part-way. */
-internal fun partFiles(context: Context, episodeId: Long): List<File> =
-    episodesDir(context).listFiles { f -> f.name.startsWith("$episodeId.") && (f.name.endsWith(".part") || f.name.endsWith(".size")) }
+/** An episode's kept transcript, as WebVTT subtitles (Settings › Keep transcripts). */
+fun transcriptFile(context: Context, episodeId: Long) = File(episodesDir(context), "$episodeId.vtt")
+
+/** The files that go with an episode's download: a part and its size (stopped part-way), and the kept transcript. */
+internal fun episodeFiles(context: Context, episodeId: Long): List<File> =
+    episodesDir(context).listFiles { f -> f.name.startsWith("$episodeId.") && listOf(".part", ".size", ".vtt").any { f.name.endsWith(it) } }
         ?.toList()
         .orEmpty()
 
@@ -302,13 +322,20 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
         try {
             val throttle = Throttle(PROGRESS_MS)
             var lastStep = ""
-            val outcome = c.analyzer.analyse(episode, show) { step, done ->
-                // Each save makes the lists read again: at most once a second, and always at a new step.
-                if (throttle.due(force = step != lastStep)) {
-                    lastStep = step
-                    c.db.episodes().setAnalysisProgress(id, step, done)
-                    Foreground.show(this, Foreground.SCAN_NOTE, "$step: ${episode.title}", done)
+            // The speech test and a scan take turns with the NPU and the processor.
+            val outcome = c.transcriptGate.withLock {
+                c.analyzer.analyse(episode, show) { step, done ->
+                    // Each save makes the lists read again: at most once a second, and always at a new step.
+                    if (throttle.due(force = step != lastStep)) {
+                        lastStep = step
+                        c.db.episodes().setAnalysisProgress(id, step, done)
+                        Foreground.show(this, Foreground.SCAN_NOTE, "$step: ${episode.title}", done)
+                    }
                 }
+            }
+            // The transcript first: the saved segments make the episode's page read it again.
+            outcome.transcript?.takeIf { c.settings.current().keepTranscripts }?.let { cues ->
+                withContext(Dispatchers.IO) { transcriptFile(applicationContext, id).writeText(Transcript.toVtt(cues)) }
             }
             // Segments that the user marked stay, merged with the found ones.
             val kept = episode.segments.filter { it.source == SegmentSource.USER }
@@ -362,40 +389,83 @@ private class Throttle(private val everyMs: Long) {
 }
 
 /**
- * Downloads the files of Whisper's model that are not on the phone yet, and reports the progress (0 to 1). It runs in
- * the foreground, and a file that stopped part-way continues from where it stopped (see [resume]).
+ * Downloads the files of [files]'s model that are not on the phone yet. [progress] gets how much is done, from 0 to 1.
+ * A file that stopped part-way continues from where it stopped (see [resume]). A zip is unpacked, and then it goes.
  */
+internal suspend fun downloadModel(http: okhttp3.OkHttpClient, files: WhisperFiles, progress: suspend (Float) -> Unit) =
+    // One download of a model at a time: the speech test and the model's own work must not write the same file.
+    modelLocks.getOrPut(files.model) { Mutex() }.withLock { downloadModelNow(http, files, progress) }
+
+private val modelLocks = java.util.concurrent.ConcurrentHashMap<SpeechModel, Mutex>()
+
+private suspend fun downloadModelNow(http: okhttp3.OkHttpClient, files: WhisperFiles, progress: suspend (Float) -> Unit) {
+    files.dir.mkdirs()
+    val (whole, missing) = files.parts.partition { files.isWhole(it) }
+    var done = whole.sumOf { it.bytes }
+    for (part in missing) {
+        val temp = File(files.dir, "${part.name}.part")
+        val start = done
+        // A zip that is whole already (Android stopped the work during its unpacking) is only unpacked again.
+        if (part.unpacked.isNotEmpty() && files.file(part).length() == part.bytes) {
+            withContext(Dispatchers.IO) { unzip(files.file(part), files.dir, part.unpacked) }
+            done += part.bytes
+            continue
+        }
+        // A part that is whole already (Android stopped the work before its rename) needs no request.
+        if (temp.length() != part.bytes) {
+            withContext(Dispatchers.IO) {
+                val resumed = resume(temp) { range -> http.get(part.url, range = range) }
+                resumed.response.use { r ->
+                    copy(r.body!!.byteStream(), temp, append = resumed.appends) { bytes ->
+                        progress(
+                            (start + bytes).toFloat() / files.totalBytes
+                        )
+                    }
+                }
+            }
+        }
+        if (temp.length() != part.bytes || !temp.renameTo(files.file(part))) {
+            temp.delete()
+            error("${part.name} is not whole")
+        }
+        sizeFile(temp).delete()
+        if (part.unpacked.isNotEmpty()) withContext(Dispatchers.IO) { unzip(files.file(part), files.dir, part.unpacked) }
+        done += part.bytes
+    }
+}
+
+/**
+ * Takes the files of [names] (name and size) out of [zip], from any folder in it, into [dir]. The zip goes only when
+ * each file is whole: else the download fails, and says which file.
+ */
+private fun unzip(zip: File, dir: File, names: Map<String, Long>) {
+    java.util.zip.ZipInputStream(zip.inputStream().buffered()).use { z ->
+        var entry = z.nextEntry
+        while (entry != null) {
+            val name = entry.name.substringAfterLast('/')
+            if (!entry.isDirectory && name in names.keys) {
+                val out = File(dir, "$name.part")
+                out.outputStream().use { z.copyTo(it) }
+                if (!out.renameTo(File(dir, name))) error("$name could not be saved")
+            }
+            entry = z.nextEntry
+        }
+    }
+    names.forEach { (name, size) -> check(File(dir, name).length() == size) { "$name is not whole in the model's zip" } }
+    zip.delete()
+}
+
+/** Downloads a speech model's files ([Jobs.MODEL_NAME]) once, on Wi-Fi, in the foreground, and reports the progress. */
 class ModelWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val c = applicationContext.container
-        val files = c.whisperFiles
-        files.dir.mkdirs()
-        val (whole, missing) = files.parts.partition { files.isWhole(it) }
-        var done = whole.sumOf { it.bytes }
-        Foreground.show(this, Foreground.MODEL_NOTE, "Download: the speech model")
+        val model = SpeechModel.named(inputData.getString(Jobs.MODEL_NAME))
+        val title = "Download: ${model.label}"
+        Foreground.show(this, Foreground.MODEL_NOTE, title)
         return try {
-            for (part in missing) {
-                val temp = File(files.dir, "${part.name}.part")
-                val start = done
-                // A part that is whole already (Android stopped the work before its rename) needs no request.
-                if (temp.length() != part.bytes) {
-                    withContext(Dispatchers.IO) {
-                        val resumed = resume(temp) { range -> c.http.get(part.url, range = range) }
-                        resumed.response.use { r ->
-                            copy(r.body!!.byteStream(), temp, append = resumed.appends) { bytes ->
-                                val share = (start + bytes).toFloat() / files.totalBytes
-                                setProgress(workDataOf(Jobs.PROGRESS to share))
-                                Foreground.show(this@ModelWorker, Foreground.MODEL_NOTE, "Download: the speech model", share)
-                            }
-                        }
-                    }
-                }
-                if (temp.length() != part.bytes || !temp.renameTo(files.file(part))) {
-                    temp.delete()
-                    error("${part.name} is not whole")
-                }
-                sizeFile(temp).delete()
-                done += part.bytes
+            downloadModel(c.http, c.speechFiles.getValue(model)) { share ->
+                setProgress(workDataOf(Jobs.PROGRESS to share))
+                Foreground.show(this@ModelWorker, Foreground.MODEL_NOTE, title, share)
             }
             Result.success()
         } catch (e: CancellationException) {

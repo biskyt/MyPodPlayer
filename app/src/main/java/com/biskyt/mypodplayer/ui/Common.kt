@@ -26,6 +26,24 @@ import java.util.concurrent.TimeUnit
 /** Shows a short message at the bottom of the screen. */
 val LocalMessage = staticCompositionLocalOf<(String) -> Unit> { {} }
 
+/** Opens Android's share screen for [file] (one that `res/xml/shared_files.xml` lists), with [title] over it. */
+fun shareFile(context: android.content.Context, file: java.io.File, title: String) {
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    val send = android.content.Intent(
+        android.content.Intent.ACTION_SEND
+    ).setType("text/plain").putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(android.content.Intent.createChooser(send, title))
+}
+
+/** Opens Android's share screen for [text], with [title] over it. */
+fun shareText(context: android.content.Context, text: String, title: String) {
+    val send = android.content.Intent(
+        android.content.Intent.ACTION_SEND
+    ).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text)
+    context.startActivity(android.content.Intent.createChooser(send, title))
+}
+
 /** Opens an episode's details page. */
 val LocalOpenEpisode = staticCompositionLocalOf<(Long) -> Unit> { {} }
 

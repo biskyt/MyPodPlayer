@@ -2,6 +2,7 @@ package com.biskyt.mypodplayer.core.whisper
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtLoggingLevel
 import ai.onnxruntime.OrtSession
 import java.io.File
 import java.nio.Buffer
@@ -16,13 +17,12 @@ import java.nio.LongBuffer
  * The first NPU run compiles the encoder for the chip, which takes a while. The compiled form is kept in [cacheDir],
  * so that later runs start at once.
  */
-class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cacheDir: File, threads: Int = 4) :
-    WhisperModel,
-    AutoCloseable {
-    private val env = OrtEnvironment.getEnvironment()
+class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cacheDir: File, threads: Int = 4) : WhisperModel {
+    // INFO, so that QNN's details (such as how many steps it took) reach the system log, which the scan log copies.
+    private val env = OrtEnvironment.getEnvironment(OrtLoggingLevel.ORT_LOGGING_LEVEL_INFO, "MyPodPlayer")
 
     /** Where the encoder runs: "NPU", "NPU and CPU" (the NPU took most of it) or "CPU". */
-    val engine: String
+    override val engine: String
 
     /** Why the NPU did not take all the encoder, when it did not: ONNX Runtime's message. */
     var npuError: String? = null
@@ -85,6 +85,7 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
      * [wholeOnNpu] refuses a session where any part would run on the CPU.
      */
     private fun npuOptions(keepIn: File?, wholeOnNpu: Boolean) = OrtSession.SessionOptions().apply {
+        setSessionLogLevel(OrtLoggingLevel.ORT_LOGGING_LEVEL_INFO)
         // The same sizes as the input tensor that [start] makes.
         setSymbolicDimensionValue("batch_size", INPUT_SHAPE[0])
         setSymbolicDimensionValue("feature_size", INPUT_SHAPE[1])
@@ -145,9 +146,9 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
             past = result
             val logits = result.get(0) as OnnxTensor
             val all = logits.floatBuffer
-            val out = FloatArray(Tokens.VOCABULARY)
+            val out = FloatArray(tokens.vocabulary)
             // Through Buffer: FloatBuffer's own position() is newer than Android 8, and crashes there.
-            (all as Buffer).position(all.limit() - Tokens.VOCABULARY)
+            (all as Buffer).position(all.limit() - tokens.vocabulary)
             all.get(out)
             return out
         }

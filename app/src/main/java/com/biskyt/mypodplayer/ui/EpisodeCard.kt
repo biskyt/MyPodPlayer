@@ -145,15 +145,16 @@ fun EpisodeCard(
 internal fun details(row: EpisodeRow, full: Boolean = false): String {
     val parts = mutableListOf(day(row.publishedAt))
     val duration = row.durationMs
-    val started = duration != null && row.positionMs > 0 && !row.played
+    // The time left, when the episode was started and not finished.
+    val left = duration?.takeIf { row.positionMs > 0 && !row.played }?.let { "${length(it - row.positionMs)} left" }
     if (full) {
         duration?.let { parts += length(it) }
-        if (started) parts += "${length(duration!! - row.positionMs)} left"
+        left?.let { parts += it }
         if (row.played) parts += "Played"
     } else {
         when {
             row.played -> parts += "Played"
-            started -> parts += "${length(duration!! - row.positionMs)} left"
+            left != null -> parts += left
             duration != null -> parts += length(duration)
         }
     }
@@ -171,7 +172,7 @@ private fun Status(row: EpisodeRow) {
             Progress("Download", size?.let { (row.downloadedBytes.toFloat() / it).coerceIn(0f, 1f) })
         }
         row.download == DownloadState.QUEUED -> Progress("Waits", null)
-        row.analysis == AnalysisState.WAITING -> Text("Scan later", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        row.analysis == AnalysisState.WAITING -> Text("Queued for scan", style = MaterialTheme.typography.labelSmall, maxLines = 1)
         row.played -> Icon(Icons.Rounded.CheckCircle, "Played", small, tint = MaterialTheme.colorScheme.tertiary)
         row.download == DownloadState.DONE -> Icon(
             Icons.Rounded.DownloadDone,

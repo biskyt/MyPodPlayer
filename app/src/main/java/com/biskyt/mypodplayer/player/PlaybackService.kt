@@ -188,14 +188,12 @@ class PlaybackService : MediaSessionService() {
     private suspend fun load(episodeId: Long?) {
         val c = container
         val episode = episodeId?.let { c.db.episodes().get(it) }
-        // Read again: the episode that played before can have ended, and been marked as played, since it loaded.
-        val previous = current?.let { c.db.episodes().get(it.id) }
         current = episode
         allowed.clear()
         follow?.cancel()
         if (episode == null) return
         LastPlayed.set(this, episode.id)
-        c.queue.startPlaying(episode, previous)
+        c.queue.startPlaying(episode)
         val show = c.db.shows().get(episode.showId)
         skipKinds = if (show?.ads?.find == true) show.ads.skipKinds else emptySet()
         exo.playbackParameters = exo.playbackParameters.withSpeed(show?.speed ?: c.settings.current().speed)
@@ -239,8 +237,10 @@ class PlaybackService : MediaSessionService() {
     private suspend fun finished() {
         val c = container
         val done = current ?: return
+        // The next one is read first: the played episode then leaves the queue.
+        val nextId = c.queue.nextAfter(done.id)
         c.markPlayed(done.id)
-        val next = c.queue.takeNext()?.let { itemFor(c, it) }
+        val next = nextId?.let { itemFor(c, it) }
         if (next == null) {
             current = null
             c.queue.stoppedPlaying()

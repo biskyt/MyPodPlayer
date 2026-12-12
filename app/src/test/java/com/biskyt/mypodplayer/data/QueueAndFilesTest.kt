@@ -21,8 +21,8 @@ class QueueAndFilesTest {
             (1..5).map { EpisodeEntity(showId = show, guid = "$it", title = "E$it", audioUrl = "https://a.example/$it.mp3") },
         )
         container.queue.replaceAll(ids)
-        // The user drags E5 to just before E2, while the first episode leaves the queue to play.
-        container.queue.takeNext()
+        // The user drags E5 to just before E2, while the first episode leaves the queue (it was played).
+        container.queue.remove(ids[0])
         container.queue.moveBefore(ids[4], ids[1])
         assertEquals(listOf(ids[4], ids[1], ids[2], ids[3]), container.queue.ids())
         container.queue.moveBefore(ids[4], null)
@@ -118,6 +118,28 @@ class QueueAndFilesTest {
         assertEquals(com.biskyt.mypodplayer.core.queue.QueueMode.ROTATION, defaults.queueMode)
         assertEquals(7, defaults.keepDownloads)
         assertEquals(com.biskyt.mypodplayer.core.queue.PlayOrder.OLDEST_FIRST, defaults.playOrder)
+    }
+
+    @Test
+    fun theEpisodeThatPlaysStaysInItsPlaceAndTheNextOneFollowsIt() = runBlocking {
+        val db = container.db
+        val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val ids = db.episodes().insertAll((1..3).map { episode(show, it) })
+        container.queue.replaceAll(ids)
+        container.queue.startPlaying(db.episodes().get(ids[1])!!)
+        assertEquals(ids, container.queue.ids())
+        assertEquals(ids[2], container.queue.nextAfter(ids[1]))
+        // After the last one, the queue goes on from its top: the episodes above the one played first are not left out.
+        assertEquals(ids[0], container.queue.nextAfter(ids[2]))
+        // Play next goes after the episode that plays, so that it really plays next.
+        val extra = db.episodes().insertAll(listOf(episode(show, 5))).single()
+        container.queue.playNext(db.episodes().get(extra)!!)
+        assertEquals(listOf(ids[0], ids[1], extra, ids[2]), container.queue.ids())
+        container.queue.remove(extra)
+        // An episode from its podcast's page goes to the top.
+        val other = db.episodes().insertAll(listOf(episode(show, 4))).single()
+        container.queue.startPlaying(db.episodes().get(other)!!)
+        assertEquals(listOf(other) + ids, container.queue.ids())
     }
 
     @Test

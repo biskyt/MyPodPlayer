@@ -18,6 +18,7 @@ import com.biskyt.mypodplayer.data.EpisodeEntity
 import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.PodDatabase
 import com.biskyt.mypodplayer.data.ShowEntity
+import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.data.get
 import com.biskyt.mypodplayer.data.text
 import java.io.File
@@ -40,15 +41,17 @@ class Analyzer(
     private val db: PodDatabase,
     private val http: OkHttpClient,
     private val whisper: WhisperTranscriber,
-    private val whisperFiles: WhisperFiles,
     /** The scan log (Settings › Scan log). */
     private val log: (String) -> Unit,
     /** True when the user lets the app make transcripts with Whisper. */
     private val whisperOn: suspend () -> Boolean,
-    /** Starts the model's download (on Wi-Fi), when a scan needs it and it is not on the phone yet. */
-    private val fetchModel: () -> Unit,
+    /** The speech model that the user chose (Settings › Speech model). */
+    private val speechModel: suspend () -> SpeechModel,
+    /** Starts a model's download (on Wi-Fi), when a scan needs it and it is not on the phone yet. */
+    private val fetchModel: (SpeechModel) -> Unit,
 ) {
-    data class Outcome(val segments: List<Segment>, val notes: List<String>)
+    /** [transcript] is the words that the scan read, when it read any: the app can keep them. */
+    data class Outcome(val segments: List<Segment>, val notes: List<String>, val transcript: List<Cue>? = null)
 
     /**
      * Runs the finders. [progress] gets each step's name and how far the whole check is, from 0 to 1. The outcome's
@@ -62,23 +65,30 @@ class Analyzer(
             val settings = show.ads
             val area = settings.searchArea
             val found = mutableListOf<Segment>()
+            var transcript: List<Cue>? = null
             val notes = mutableListOf<String>()
             // Each step gets a way to say how far it is, from 0 to 1: its share of the whole ring.
             val steps = listOfNotNull<Pair<String, suspend ((Float) -> Unit) -> List<Segment>>>(
                 "Chapters" to { _ -> chapters(episode, file, duration) },
                 if (settings.compare) "Compare" to { _ -> compare(episode, file, duration, settings) } else null,
                 if (settings.introOutro) "Intro and outro" to { _ -> repeated(episode, show, file, duration) } else null,
-                if (settings.transcribe) "Read transcript" to { part -> words(episode, file, area, duration, part, notes) } else null,
+                if (settings.transcribe) {
+                    "Read transcript" to
+                        { part -> words(episode, file, area, duration, part, notes).also { transcript = it }.let(SponsorFinder::find) }
+                } else {
+                    null
+                },
             )
             val job = coroutineContext.job
             log("Scan of \"${episode.title}\" (${show.title}) starts: ${steps.joinToString { it.first }}")
-            steps.forEachIndexed { i, (name, block) ->
+            steps.forEach { (name, block) ->
                 coroutineContext.ensureActive()
-                progress(name, i.toFloat() / steps.size)
+                // The ring shows how far this step is: the transcript takes most of a scan's time.
+                progress(name, 0f)
                 // Whisper's loop blocks its thread: each report checks first that WorkManager did not stop the scan.
                 val part: (Float) -> Unit = { done ->
                     job.ensureActive()
-                    runBlocking { progress(name, (i + done) / steps.size) }
+                    runBlocking { progress(name, done) }
                 }
                 val start = System.currentTimeMillis()
                 val result = runCatching { block(part) }
@@ -98,7 +108,7 @@ class Analyzer(
             }
             log("Scan of \"${episode.title}\" ends")
             progress("Done", 1f)
-            Outcome(Segments.merge(found.filter { area.contains(it, duration) }), notes)
+            Outcome(Segments.merge(found.filter { area.contains(it, duration) }), notes, transcript)
         }
 
     private suspend fun chapters(episode: EpisodeEntity, file: File, duration: Long): List<Segment> {
@@ -204,8 +214,8 @@ class Analyzer(
     }
 
     /**
-     * The feed's transcript if it has a timed one, else a transcript that Whisper makes on the phone, of the search
-     * area only. The note says where Whisper ran: on the NPU or the CPU.
+     * The words: the feed's transcript if it has a timed one, else a transcript that Whisper makes on the phone, of the
+     * search area only. The note says where Whisper ran: on the NPU or the CPU.
      */
     @Suppress("LongParameterList")
     private suspend fun words(
@@ -215,25 +225,26 @@ class Analyzer(
         duration: Long,
         part: (Float) -> Unit,
         notes: MutableList<String>,
-    ): List<Segment> {
+    ): List<Cue> {
         val url = episode.transcriptUrl
         val type = episode.transcriptType.orEmpty()
         val cues: List<Cue> = when {
             url != null && listOf("json", "srt", "subrip", "vtt").any { it in type } ->
                 withContext(Dispatchers.IO) { Transcript.parse(http.text(url), type) }
             !whisperOn() -> error("The feed has no transcript, and transcripts on the phone are off")
-            !whisperFiles.ready() -> {
-                fetchModel()
-                error("The speech model is not on the phone yet. It downloads on Wi-Fi")
-            }
             else -> {
-                // Whisper is most of the scan's time: its progress moves the ring. One scan runs at a time (AnalysisWorker).
-                val cues = whisper.transcribe(file, area.ranges(duration), part)
-                notes += "Whisper ran on the ${whisper.engine}"
-                cues
+                val model = speechModel()
+                if (!whisper.ready(model)) {
+                    fetchModel(model)
+                    error("${model.label} is not on the phone yet. It downloads on Wi-Fi")
+                }
+                // The transcript is most of the scan's time: its progress moves the ring. One scan runs at a time.
+                val done = whisper.transcribe(file, area.ranges(duration), model, progress = part)
+                notes += "${model.label} ran on the ${done.engine}"
+                done.cues
             }
         }
-        return SponsorFinder.find(cues)
+        return cues
     }
 
     private companion object {

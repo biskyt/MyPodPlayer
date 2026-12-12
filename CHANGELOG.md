@@ -28,6 +28,12 @@
 - A scan that Android stopped starts again when the app opens.
 - Settings › Scan log shows what each scan did and how long it took.
 - Only one scan runs at a time, and Whisper runs its encoder on the NPU.
+- Settings › Speech model: choose Whisper base.en or Qualcomm's Whisper-Base, all on the NPU.
+- Settings › Test speech models runs each model on a test minute and shares a report.
+- Each scan keeps its transcript as subtitles, and the episode's page shows it.
+- The scan's progress shows how far the current step is.
+- The episode that plays stays in Up next until it ends.
+- "Scan later" is now "Queued for scan".
 - "Request without ad insertion" (on by default) asks for files in a way that some hosts fill with no adverts.
 - "Test ad insertion" in Podcast Settings tells you if the host inserts adverts, and if the app avoids them.
 - The app uses the word "podcast" everywhere, and its text is in plain English.

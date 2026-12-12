@@ -132,3 +132,14 @@ class AdInsertionCheckTest {
         assertEquals(AdInsertionCheck.Verdict.UNKNOWN, AdInsertionCheck.verdict(listOf(0, 9), listOf(9, 9)))
     }
 }
+
+class TranscriptVttTest {
+    @org.junit.Test
+    fun aKeptTranscriptReadsBackAsTheSameCues() {
+        val cues = listOf(Cue(0, 2_500, "Hello there."), Cue(3_723_004, 3_725_000, "This episode is brought to you by Acme."))
+        val vtt = Transcript.toVtt(cues)
+        org.junit.Assert.assertTrue(vtt.startsWith("WEBVTT"))
+        org.junit.Assert.assertTrue("01:02:03.004 --> 01:02:05.000" in vtt)
+        org.junit.Assert.assertEquals(cues, Transcript.parseTimed(vtt))
+    }
+}

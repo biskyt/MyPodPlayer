@@ -25,6 +25,18 @@ object Transcript {
         Cue((s.startTime * 1000).toLong(), (s.endTime * 1000).toLong(), text)
     }.let(::joinWords)
 
+    /** The cues as WebVTT, the subtitle format that players read. [parseTimed] reads it back. */
+    fun toVtt(cues: List<Cue>): String = buildString {
+        append("WEBVTT\n")
+        for (c in cues) {
+            // One line of text, with no "-->": a blank line or an arrow in it would start another cue.
+            val text = c.text.replace(Regex("\\s+"), " ").replace("-->", "->").trim()
+            append("\n${vttTime(c.startMs)} --> ${vttTime(c.endMs)}\n$text\n")
+        }
+    }
+
+    private fun vttTime(ms: Long) = "%02d:%02d:%02d.%03d".format(ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+
     /** SRT and WebVTT: a time line "start --> end", then text lines until a blank line. */
     fun parseTimed(body: String): List<Cue> {
         val out = mutableListOf<Cue>()

@@ -34,18 +34,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.biskyt.mypodplayer.AppContainer
+import com.biskyt.mypodplayer.core.ads.Transcript
 import com.biskyt.mypodplayer.data.EpisodeRow
 import com.biskyt.mypodplayer.player.PlayerConnection
 import com.biskyt.mypodplayer.ui.theme.segmentColour
+import com.biskyt.mypodplayer.work.transcriptFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * An episode's details: its art, podcast and title, its date and length, what to do with it, the parts that the
@@ -131,6 +137,7 @@ fun EpisodeScreen(
                     }
                 }
             }
+            TranscriptSection(r.id, r.analysisNote)
             val description = episode?.description.orEmpty()
             if (description.isNotBlank()) {
                 SectionTitle("About this episode", HEADING)
@@ -140,6 +147,31 @@ fun EpisodeScreen(
             }
             Spacer(Modifier.height(32.dp))
         }
+    }
+}
+
+/**
+ * The transcript that the last scan kept (Settings › Keep transcripts), as timed lines, with Share. [key] reads the
+ * file again after a new scan.
+ */
+@Composable
+private fun TranscriptSection(episodeId: Long, key: Any?) {
+    val context = LocalContext.current
+    val vtt by produceState<String?>(null, episodeId, key) {
+        value = withContext(Dispatchers.IO) { transcriptFile(context, episodeId).takeIf { it.exists() }?.readText() }
+    }
+    val text = vtt ?: return
+    var open by remember { mutableStateOf(false) }
+    SectionTitle("Transcript", HEADING)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { open = !open }) { Text(if (open) "Hide the transcript" else "Show the transcript") }
+        // As a file: a long episode's transcript is too large to send as text.
+        OutlinedButton(onClick = { shareFile(context, transcriptFile(context, episodeId), "Share the transcript") }) { Text("Share") }
+    }
+    if (open) {
+        // One text for the whole transcript: a long episode has more than a thousand lines.
+        val lines = remember(text) { Transcript.parseTimed(text).joinToString("\n") { "${clock(it.startMs)}  ${it.text}" } }
+        Text(lines, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
     }
 }
 

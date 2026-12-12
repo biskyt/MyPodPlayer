@@ -33,8 +33,9 @@ data class QueueItem(val episodeId: Long, val showId: Long)
  * place if the round reaches it, and [QueueMode.ROTATION] at the end. Two episodes of one show are never put next to
  * each other when another place in the round can keep them apart.
  *
- * Positions count from 0, which is the episode that plays next. The episode that plays now is not in the queue: its
- * show is [nowPlayingShow], so that a new episode of the same show does not play straight after it.
+ * Positions count from 0, which is the episode that plays next. The app gives only the part of the queue after the
+ * episode that plays now. That episode's show is [nowPlayingShow], so that a new episode of the same show does not
+ * play straight after it.
  */
 object QueuePlanner {
     data class Result(val queue: List<QueueItem>, val added: Boolean)

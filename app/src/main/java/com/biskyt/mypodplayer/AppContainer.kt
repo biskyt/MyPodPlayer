@@ -20,15 +20,17 @@ import com.biskyt.mypodplayer.data.QueueRepository
 import com.biskyt.mypodplayer.data.RETRY_FAILED_MS
 import com.biskyt.mypodplayer.data.SettingsRepository
 import com.biskyt.mypodplayer.data.ShowEntity
+import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.player.LastPlayed
 import com.biskyt.mypodplayer.work.Jobs
-import com.biskyt.mypodplayer.work.partFiles
+import com.biskyt.mypodplayer.work.episodeFiles
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
 import okhttp3.OkHttpClient
 
 /** The app's shared parts, made once in [PodApp]. Tests make their own with an in-memory database. */
@@ -41,17 +43,23 @@ class AppContainer(
     val settings = SettingsRepository(context)
     val jobs = Jobs(context)
     val queue = QueueRepository(db) { LastPlayed.get(context) }
-    val whisperFiles = WhisperFiles(context)
+
+    /** Each speech model's files on the phone (Settings › Speech model). */
+    val speechFiles = SpeechModel.entries.associateWith { WhisperFiles(context, it) }
     val scanLog = ScanLog(context)
+    val whisper = WhisperTranscriber(context, speechFiles, scanLog::add)
+
+    /** A scan's analysis and the speech test take turns with the NPU and the processor. */
+    val transcriptGate = Mutex()
 
     val analyzer = Analyzer(
         db,
         http,
-        WhisperTranscriber(context, whisperFiles, scanLog::add),
-        whisperFiles,
+        whisper,
         scanLog::add,
         whisperOn = { settings.current().whisper },
-        fetchModel = { jobs.downloadModel() },
+        speechModel = { settings.current().speechModel },
+        fetchModel = { jobs.downloadModel(it) },
     )
     val feeds = FeedRepository(db, http, queue, { settings.current().showDefaults }) { topUpDownloads(it) }
     val directory = Directory(http)
@@ -89,8 +97,8 @@ class AppContainer(
         db.episodes().setDownload(episodeId, if (byUser) DownloadState.REMOVED else DownloadState.NONE, 0, null)
         db.episodes().cancelScan(episodeId)
         episode.filePath?.let { File(it).delete() }
-        // A download that stopped part-way keeps its part and size files: they go too.
-        partFiles(context, episodeId).forEach { it.delete() }
+        // A download that stopped part-way keeps its part and size files, and a scan keeps its transcript: they go too.
+        episodeFiles(context, episodeId).forEach { it.delete() }
     }
 
     /**
@@ -134,9 +142,10 @@ class AppContainer(
      * top-up then leaves it (REMOVED).
      */
     suspend fun removeFromQueue(episodeId: Long) {
-        // The episode that plays now is not in the queue: its file stays.
         if (episodeId !in queue.ids()) return
         queue.remove(episodeId)
+        // The episode that the player has keeps its file: it can still play.
+        if (queue.isPlaying(episodeId)) return
         val download = db.episodes().get(episodeId)?.download ?: return
         if (download in IN_QUEUE) deleteDownload(episodeId, byUser = true)
     }

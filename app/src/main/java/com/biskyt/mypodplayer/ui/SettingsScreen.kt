@@ -39,10 +39,12 @@ import androidx.work.WorkManager
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.schedule.DailyTime
 import com.biskyt.mypodplayer.data.Settings
+import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.importer.ImportReport
 import com.biskyt.mypodplayer.importer.OpmlFiles
 import com.biskyt.mypodplayer.importer.PodcastAddict
 import com.biskyt.mypodplayer.work.Jobs
+import com.biskyt.mypodplayer.work.SpeechTestWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -116,7 +118,25 @@ fun SettingsScreen(container: AppContainer) {
                 s.whisper,
                 "For podcasts with no transcript. Whisper runs on the phone, on its NPU if it has one. Nothing leaves the phone.",
             ) { on -> update { it.copy(whisper = on) } }
-            if (s.whisper) SpeechModel(container)
+            if (s.whisper) {
+                SectionTitle("Speech model")
+                ChoiceRow(SpeechModel.entries.map { it to it.label }, s.speechModel) { m -> update { it.copy(speechModel = m) } }
+                Hint(
+                    when (s.speechModel) {
+                        SpeechModel.WHISPER_BASE_EN ->
+                            "OpenAI's Whisper base.en. Its encoder runs on the NPU where it can, its decoder on the CPU."
+                        SpeechModel.QUALCOMM_BASE ->
+                            "Qualcomm's Whisper-Base for the Snapdragon 8 Gen 3, all on the NPU. From Qualcomm AI Hub, Apache License 2.0."
+                    },
+                )
+                SpeechModelFiles(container, s.speechModel)
+                SpeechTest(container)
+            }
+            SwitchRow(
+                "Keep transcripts",
+                s.keepTranscripts,
+                "Each scan keeps its transcript with the episode. It goes when the download goes.",
+            ) { on -> update { it.copy(keepTranscripts = on) } }
             ScanLogButton(container)
 
             SectionTitle("Playback")
@@ -228,29 +248,63 @@ fun SettingsScreen(container: AppContainer) {
     }
 }
 
-/** Whisper's model: on the phone, downloading (with its progress), or a button to download it now. */
+/** A speech model's files: on the phone, downloading (with its progress), or a button to download them now. */
 @Composable
-private fun SpeechModel(container: AppContainer) {
+private fun SpeechModelFiles(container: AppContainer, model: SpeechModel) {
     val context = LocalContext.current
-    val work by remember {
-        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(Jobs.MODEL)
+    val files = container.speechFiles.getValue(model)
+    val work by remember(model) {
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(Jobs.modelWork(model))
     }.collectAsState(initial = emptyList())
     val running = work.firstOrNull { !it.state.isFinished }
-    val size = Formatter.formatShortFileSize(context, container.whisperFiles.totalBytes)
+    val size = Formatter.formatShortFileSize(context, files.totalBytes)
     when {
         running != null -> {
             val done = running.progress.getFloat(Jobs.PROGRESS, 0f)
             Hint("The speech model downloads on Wi-Fi: ${(done * 100).toInt()}% of $size.")
             LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
         }
-        container.whisperFiles.ready() -> Hint("The speech model is on the phone ($size).")
+        files.ready() -> Hint("The speech model is on the phone ($size).")
         else -> {
             Hint("The speech model ($size) downloads once, on Wi-Fi, when a scan first needs it.")
-            TextButton(onClick = { container.jobs.downloadModel() }, modifier = Modifier.padding(horizontal = 8.dp)) {
+            TextButton(onClick = { container.jobs.downloadModel(model) }, modifier = Modifier.padding(horizontal = 8.dp)) {
                 Text("Download the speech model now")
             }
         }
     }
+}
+
+/**
+ * Settings › Test speech models: one button runs the whole test (see [SpeechTestWorker]). It shows the part that runs,
+ * and when the test ends, Share sends its report file.
+ */
+@Composable
+private fun SpeechTest(container: AppContainer) {
+    val context = LocalContext.current
+    val work by remember { WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(Jobs.SPEECH_TEST) }
+        .collectAsState(initial = emptyList())
+    val info = work.firstOrNull()
+    val running = info != null && !info.state.isFinished
+    if (running) {
+        val part = info.progress.getString(SpeechTestWorker.PART) ?: "Starting"
+        val done = info.progress.getFloat(Jobs.PROGRESS, -1f)
+        Hint("The speech test runs: $part.")
+        if (done >= 0) {
+            LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
+        }
+    } else {
+        Row(Modifier.padding(horizontal = 8.dp)) {
+            TextButton(onClick = { container.jobs.testSpeech() }) { Text("Test speech models") }
+            if (info?.state?.isFinished == true) TextButton(onClick = { shareReport(context) }) { Text("Share the test report") }
+        }
+        Hint("The test downloads each model and one minute of a test episode, then runs each model and writes a report.")
+    }
+}
+
+/** Shares the speech test's report as a file. */
+private fun shareReport(context: android.content.Context) {
+    val file = SpeechTestWorker.reportFile(context)
+    if (file.exists()) shareFile(context, file, "Share the test report")
 }
 
 /** Settings › Scan log: what each scan did and how long it took, with Share and Clear. */
@@ -277,10 +331,7 @@ private fun ScanLogButton(container: AppContainer) {
             },
             confirmButton = {
                 TextButton(
-                    onClick = {
-                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, log)
-                        context.startActivity(Intent.createChooser(send, "Share the scan log"))
-                    },
+                    onClick = { shareText(context, log, "Share the scan log") },
                     enabled = log.isNotEmpty(),
                 ) { Text("Share") }
             },

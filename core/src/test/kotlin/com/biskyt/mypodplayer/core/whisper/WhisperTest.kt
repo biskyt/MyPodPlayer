@@ -55,32 +55,33 @@ class LogMelTest {
 }
 
 class TimestampRulesTest {
-    private fun logits(vararg high: Pair<Int, Float>) = FloatArray(Tokens.VOCABULARY).also { l -> high.forEach { (i, v) -> l[i] = v } }
+    private fun logits(vararg high: Pair<Int, Float>) =
+        FloatArray(Tokens.ENGLISH.vocabulary).also { l -> high.forEach { (i, v) -> l[i] = v } }
 
     private fun best(l: FloatArray) = l.indices.maxBy { l[it] }
 
     @Test
     fun theFirstTokenIsAnEarlyTimeMark() {
-        val l = logits(100 to 9f, Tokens.FIRST_TIME + 10 to 5f, Tokens.FIRST_TIME + 500 to 8f)
+        val l = logits(100 to 9f, Tokens.ENGLISH.firstTime + 10 to 5f, Tokens.ENGLISH.firstTime + 500 to 8f)
         TimestampRules.apply(l, emptyList())
-        assertEquals(Tokens.FIRST_TIME + 10, best(l))
+        assertEquals(Tokens.ENGLISH.firstTime + 10, best(l))
     }
 
     @Test
     fun afterTextAndATimeMarkComesAnotherTimeMark() {
-        val l = logits(100 to 9f, Tokens.FIRST_TIME + 40 to 5f)
-        TimestampRules.apply(l, listOf(Tokens.FIRST_TIME, 100, Tokens.FIRST_TIME + 40))
-        assertEquals(Tokens.FIRST_TIME + 40, best(l))
+        val l = logits(100 to 9f, Tokens.ENGLISH.firstTime + 40 to 5f)
+        TimestampRules.apply(l, listOf(Tokens.ENGLISH.firstTime, 100, Tokens.ENGLISH.firstTime + 40))
+        assertEquals(Tokens.ENGLISH.firstTime + 40, best(l))
     }
 
     @Test
     fun afterTwoTimeMarksComesTextAndTimeNeverGoesBack() {
-        val l = logits(Tokens.FIRST_TIME + 5 to 9f, 100 to 1f)
-        TimestampRules.apply(l, listOf(Tokens.FIRST_TIME, 100, Tokens.FIRST_TIME + 40, Tokens.FIRST_TIME + 40))
+        val l = logits(Tokens.ENGLISH.firstTime + 5 to 9f, 100 to 1f)
+        TimestampRules.apply(l, listOf(Tokens.ENGLISH.firstTime, 100, Tokens.ENGLISH.firstTime + 40, Tokens.ENGLISH.firstTime + 40))
         assertEquals(100, best(l))
-        val back = logits(Tokens.FIRST_TIME + 5 to 9f, Tokens.FIRST_TIME + 60 to 1f)
-        TimestampRules.apply(back, listOf(Tokens.FIRST_TIME, 100, Tokens.FIRST_TIME + 40))
-        assertEquals(Tokens.FIRST_TIME + 60, best(back))
+        val back = logits(Tokens.ENGLISH.firstTime + 5 to 9f, Tokens.ENGLISH.firstTime + 60 to 1f)
+        TimestampRules.apply(back, listOf(Tokens.ENGLISH.firstTime, 100, Tokens.ENGLISH.firstTime + 40))
+        assertEquals(Tokens.ENGLISH.firstTime + 60, best(back))
     }
 }
 
@@ -89,7 +90,7 @@ class WhisperTextTest {
     fun readsByteLevelPieces() {
         // "Ġ" is how the word list writes a space; "Ã©" is the two bytes of "é".
         val text = WhisperText(mapOf("Hello" to 1, "Ġcaf" to 2, "Ã©" to 3, "!" to 4))
-        assertEquals("Hello café!", text.text(listOf(1, 2, 3, 4, Tokens.FIRST_TIME)))
+        assertEquals("Hello café!", text.text(listOf(1, 2, 3, 4, Tokens.ENGLISH.firstTime)))
     }
 }
 
@@ -99,11 +100,11 @@ class WhisperLoopTest {
         var started = 0
 
         override fun start(features: FloatArray): WhisperModel.Decoding {
-            val tokens = windows[started++] + Tokens.END
+            val tokens = windows[started++] + Tokens.ENGLISH.end
             return object : WhisperModel.Decoding {
                 var i = 0
 
-                override fun next(token: Int): FloatArray = FloatArray(Tokens.VOCABULARY).also { it[tokens[i++]] = 100f }
+                override fun next(token: Int): FloatArray = FloatArray(Tokens.ENGLISH.vocabulary).also { it[tokens[i++]] = 100f }
 
                 override fun close() = Unit
             }
@@ -113,7 +114,7 @@ class WhisperLoopTest {
     // Numbers that are not on Whisper's list of tokens never to give.
     private val text = WhisperText(mapOf("Hi" to 100, "Ġthere" to 101, "Bye" to 102))
 
-    private fun time(seconds: Double) = Tokens.FIRST_TIME + (seconds / Tokens.SECONDS_PER_TIME).toInt()
+    private fun time(seconds: Double) = Tokens.ENGLISH.firstTime + (seconds / Tokens.SECONDS_PER_TIME).toInt()
 
     @Test
     fun cuesHaveTheirTimesAndTheNextWindowStartsAtTheLastWholeSegment() {
@@ -130,5 +131,49 @@ class WhisperLoopTest {
         assertEquals(listOf("Hi there", "Bye"), cues.map { it.text })
         assertEquals(listOf(60_000L to 80_000L, 80_000L to 85_000L), cues.map { it.startMs to it.endMs })
         assertTrue(cues.all { it.endMs > it.startMs })
+    }
+}
+
+class HalfTest {
+    @Test
+    fun halvesKeepTheValuesThatWhisperUses() {
+        // Values from numpy's float16: 1.0 is 0x3C00, -100 is 0xD640, 65504 is the largest, 2^-24 the smallest.
+        assertEquals(0x3C00.toShort(), Half.fromFloat(1f))
+        assertEquals(0xD640.toShort(), Half.fromFloat(-100f))
+        assertEquals(0x7BFF.toShort(), Half.fromFloat(65504f))
+        assertEquals(0x0001.toShort(), Half.fromFloat(5.9604645e-8f))
+        assertEquals(0x7C00.toShort(), Half.fromFloat(1e6f))
+        for (f in listOf(0f, 1f, -2.5f, 0.333f, 1234.5f, -100f, 6.1e-5f)) {
+            val back = Half.toFloat(Half.fromFloat(f))
+            assertEquals(f, back, kotlin.math.abs(f) / 1000 + 1e-7f)
+        }
+    }
+
+    @Test
+    fun aMultilingualModelStartsWithItsPromptAndStopsWithinItsSteps() {
+        // A model like Qualcomm's: multilingual numbers, and few steps. It says "Hi" forever after its prompt.
+        val n = Tokens.MULTILINGUAL
+        val seen = mutableListOf<Int>()
+        val model = object : WhisperModel {
+            override val tokens = n
+            override val maxSteps = 10
+
+            override fun start(features: FloatArray) = object : WhisperModel.Decoding {
+                var step = 0
+
+                override fun next(token: Int): FloatArray {
+                    seen += token
+                    step++
+                    check(step <= maxSteps)
+                    return FloatArray(n.vocabulary).also { it[if (step == n.prompt.size) n.firstTime else 100] = 100f }
+                }
+
+                override fun close() = Unit
+            }
+        }
+        Whisper(model, WhisperText(mapOf("Hi" to 100), n)).transcribe(FloatArray(LogMel.RATE * 10), startMs = 0)
+        assertEquals(n.prompt, seen.take(3))
+        // The prompt's 3 steps, then 7 tokens at most: the 7th one's own step is not run, as nothing reads it.
+        assertEquals(9, seen.size)
     }
 }

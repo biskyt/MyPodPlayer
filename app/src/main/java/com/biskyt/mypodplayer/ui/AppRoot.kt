@@ -287,7 +287,7 @@ private fun rememberEpisodeActions(
                 add(withEpisode("Play next") { container.queue.playNext(it) })
                 add(withEpisode("Add to the rotation") { container.queue.addByRule(it) })
                 add(withEpisode("Add to the end") { container.queue.playLast(it) })
-                // The episode that plays now is not in the queue.
+                // The episode that plays now stays in the list until it ends.
                 if (row.id != connection.playingId.value) {
                     val downloaded = row.download in IN_QUEUE
                     add(

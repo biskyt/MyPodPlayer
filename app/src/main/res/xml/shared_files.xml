@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The files that the app shares: its reports (the speech test's) and the kept transcripts. -->
+<paths>
+    <files-path name="reports" path="reports/" />
+    <external-files-path name="episodes" path="episodes/" />
+    <files-path name="episodes-internal" path="episodes/" />
+</paths>

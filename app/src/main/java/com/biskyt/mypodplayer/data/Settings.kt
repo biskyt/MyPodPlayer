@@ -35,6 +35,10 @@ data class Settings(
     val skipBleep: Boolean = true,
     /** A podcast's page lists only the episodes not played yet. */
     val hidePlayed: Boolean = false,
+    /** Keeps each scan's transcript next to the episode, as subtitles (the owner, 2026-12-12). */
+    val keepTranscripts: Boolean = true,
+    /** The model that makes transcripts (Settings › Speech model). */
+    val speechModel: SpeechModel = SpeechModel.WHISPER_BASE_EN,
 )
 
 private val Context.store: DataStore<Preferences> by preferencesDataStore(name = "settings")
@@ -56,6 +60,8 @@ class SettingsRepository(private val context: Context) {
         val showDefaults = stringPreferencesKey("show_defaults")
         val skipBleep = booleanPreferencesKey("skip_bleep")
         val hidePlayed = booleanPreferencesKey("hide_played")
+        val keepTranscripts = booleanPreferencesKey("keep_transcripts")
+        val speechModel = stringPreferencesKey("speech_model")
     }
 
     val settings: Flow<Settings> = context.store.data.map(::read)
@@ -74,6 +80,8 @@ class SettingsRepository(private val context: Context) {
             country = p[Keys.country] ?: d.country,
             skipBleep = p[Keys.skipBleep] ?: d.skipBleep,
             hidePlayed = p[Keys.hidePlayed] ?: d.hidePlayed,
+            keepTranscripts = p[Keys.keepTranscripts] ?: d.keepTranscripts,
+            speechModel = SpeechModel.named(p[Keys.speechModel]),
             showDefaults =
             p[Keys.showDefaults]?.let { saved -> runCatching { json.decodeFromString<ShowDefaults>(withoutOff(saved)) }.getOrNull() }
                 ?: d.showDefaults,
@@ -98,9 +106,27 @@ class SettingsRepository(private val context: Context) {
             p[Keys.showDefaults] = json.encodeToString(new.showDefaults)
             p[Keys.skipBleep] = new.skipBleep
             p[Keys.hidePlayed] = new.hidePlayed
+            p[Keys.keepTranscripts] = new.keepTranscripts
+            p[Keys.speechModel] = new.speechModel.name
         }
     }
 }
 
 /** Saved defaults from an earlier build can have the queue mode "Off", which is gone: it is Rotation now, and the rest stays. */
 internal fun withoutOff(savedDefaults: String) = savedDefaults.replace("\"queueMode\":\"OFF\"", "\"queueMode\":\"ROTATION\"")
+
+/**
+ * The speech models that make transcripts on the phone (the owner, 2026-12-12: both, to compare them).
+ * - [WHISPER_BASE_EN]: Hugging Face's ONNX copy of whisper-base.en. Its encoder runs on the NPU where it can.
+ * - [QUALCOMM_BASE]: Qualcomm's Whisper-Base, compiled for the Snapdragon 8 Gen 3, all of it on the NPU.
+ */
+enum class SpeechModel(val label: String) {
+    WHISPER_BASE_EN("Whisper base.en"),
+    QUALCOMM_BASE("Qualcomm Whisper-Base (NPU)"),
+    ;
+
+    companion object {
+        /** The model of this name, else the default (a name from another build). */
+        fun named(name: String?) = entries.firstOrNull { it.name == name } ?: WHISPER_BASE_EN
+    }
+}
