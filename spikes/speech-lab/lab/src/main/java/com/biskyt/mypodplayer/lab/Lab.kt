@@ -33,6 +33,9 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
     private val downloads = Downloads(File(context.filesDir, "models"), http, ::line)
     private val summary = mutableListOf<String>()
 
+    /** Each transcript made in this run, for Gemini Nano's check. */
+    private val transcripts = linkedMapOf<String, List<Cue>>()
+
     private fun line(text: String) {
         report.append(text).append('\n')
         log(text)
@@ -100,6 +103,7 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
             section(model.label)
             try {
                 val (cues, cost) = measure.run { transcribe(model, pcm, setup) }
+                if (model != Model.WAV2VEC2) transcripts[model.label.substringBefore(" (")] = cues
                 val words = words(cues)
                 if (model == Model.WHISPER_BASE_EN) baseWords = words
                 val sponsors = SponsorFinder.find(cues)
@@ -114,6 +118,27 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
                 npuLines().forEach { line("System log: $it") }
                 summary += "${model.label}: failed (${e.message?.take(REASON)})"
             }
+        }
+        geminiNano(truth)
+    }
+
+    private fun geminiNano(truth: List<Segment>) {
+        section("Gemini Nano: is each 30 s part of the transcript an advert?")
+        try {
+            GeminiNano(::line).use { nano ->
+                val (name, readyCost) = measure.run { nano.ready() }
+                line("Model: $name, ready in: $readyCost")
+                for ((label, cues) in transcripts) {
+                    line("")
+                    line("From $label's transcript:")
+                    val (found, cost) = measure.run { nano.adverts(cues) }
+                    line("Score: ${SoundAnalysis.score(found, truth)}. Cost: $cost")
+                    summary += "Gemini Nano on $label's transcript: ${SoundAnalysis.score(found, truth)} · $cost"
+                }
+            }
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            line("Failed: ${e.javaClass.simpleName}: ${e.message}")
+            summary += "Gemini Nano: failed (${e.message?.take(REASON)})"
         }
     }
 
@@ -171,6 +196,7 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
         }
         try {
             val (cues, cost) = measure.run { OnDeviceRecogniser(context, ::line).transcribe(pcm, RECOGNISER_LIMIT_MS) }
+            transcripts["Android's recogniser"] = cues
             val heardMs = cues.lastOrNull()?.endMs ?: 0
             val sponsors = SponsorFinder.find(cues)
             sponsors.forEach { line("Sponsor or advert words ${time(it.startMs)} to ${time(it.endMs)}") }
