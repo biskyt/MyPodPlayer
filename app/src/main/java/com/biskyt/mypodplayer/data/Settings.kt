@@ -116,13 +116,19 @@ class SettingsRepository(private val context: Context) {
 internal fun withoutOff(savedDefaults: String) = savedDefaults.replace("\"queueMode\":\"OFF\"", "\"queueMode\":\"ROTATION\"")
 
 /**
- * The speech models that make transcripts on the phone (the owner, 2026-12-12: both, to compare them).
- * - [WHISPER_BASE_EN]: Hugging Face's ONNX copy of whisper-base.en. Its encoder runs on the NPU where it can.
- * - [QUALCOMM_BASE]: Qualcomm's Whisper-Base, compiled for the Snapdragon 8 Gen 3, all of it on the NPU.
+ * The speech models that make transcripts on the phone (the owner, 2026-12-12: all of them, to compare them; the ones
+ * not needed go later).
+ * - [WHISPER_BASE_EN], [WHISPER_TINY_EN]: Hugging Face's ONNX copies of OpenAI's English Whisper. Their encoder runs on
+ *   the NPU where it can, their decoder on the CPU.
+ * - [QUALCOMM_BASE], [QUALCOMM_TINY]: Qualcomm's Whisper, compiled for the Snapdragon 8 Gen 3, all of it on the NPU.
+ * - [WAV2VEC2]: a CTC model (Wav2Vec2 base 960h) on the CPU: all the words in one pass, with no word-by-word decoder.
  */
-enum class SpeechModel(val label: String) {
-    WHISPER_BASE_EN("Whisper base.en"),
-    QUALCOMM_BASE("Qualcomm Whisper-Base (NPU)"),
+enum class SpeechModel(val label: String, val onNpu: Boolean) {
+    WHISPER_BASE_EN("Whisper base.en", onNpu = true),
+    WHISPER_TINY_EN("Whisper tiny.en", onNpu = true),
+    QUALCOMM_BASE("Qualcomm Whisper-Base (NPU)", onNpu = true),
+    QUALCOMM_TINY("Qualcomm Whisper-Tiny (NPU)", onNpu = true),
+    WAV2VEC2("Wav2Vec2 (CTC, CPU)", onNpu = false),
     ;
 
     companion object {

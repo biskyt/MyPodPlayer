@@ -17,7 +17,15 @@ import java.nio.LongBuffer
  * The first NPU run compiles the encoder for the chip, which takes a while. The compiled form is kept in [cacheDir],
  * so that later runs start at once.
  */
-class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cacheDir: File, threads: Int = 4) : WhisperModel {
+class OrtWhisperModel(
+    encoderFile: File,
+    decoderFile: File,
+    useNpu: Boolean,
+    cacheDir: File,
+    threads: Int = 4,
+    /** More QNN options, such as the chip's numbers (`soc_model`, `htp_arch`). */
+    private val qnnOptions: Map<String, String> = emptyMap(),
+) : WhisperModel {
     // INFO, so that QNN's details (such as how many steps it took) reach the system log, which the scan log copies.
     private val env = OrtEnvironment.getEnvironment(OrtLoggingLevel.ORT_LOGGING_LEVEL_INFO, "MyPodPlayer")
 
@@ -31,7 +39,11 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
     private val decoder: OrtSession
 
     init {
-        val npu = if (useNpu) npuEncoder(encoderFile, File(cacheDir, COMPILED)) else null
+        // Each model, and each set of QNN options, has its own compiled form. The name of the first builds goes.
+        File(cacheDir, COMPILED).delete()
+        val options = qnnOptions.entries.joinToString("") { "-${it.key}${it.value}" }
+        val compiled = File(cacheDir, "${encoderFile.parentFile?.name}$options-$COMPILED")
+        val npu = if (useNpu) npuEncoder(encoderFile, compiled) else null
         encoder = npu?.first ?: env.createSession(encoderFile.path, cpuOptions(threads))
         engine = npu?.second ?: "CPU"
         // A decoder that cannot load must not leave the encoder's native memory behind.
@@ -44,6 +56,9 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
     }
 
     private val pastNames = decoder.inputNames.filter { it.startsWith("past_key_values") }
+
+    /** The decoder's cache: its heads and the size of each (8 of 64 in base, 6 of 64 in tiny), read from the model. */
+    private val pastShape = (decoder.inputInfo.getValue(pastNames.first()).info as ai.onnxruntime.TensorInfo).shape
 
     /**
      * The encoder on the NPU with where it runs, or null. A compiled form from an earlier run loads at once. Else the
@@ -96,7 +111,7 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
                 "htp_performance_mode" to "burst",
                 // The model is in 32-bit floats. The NPU works in 16-bit floats, which Whisper's results allow.
                 "enable_htp_fp16_precision" to "1",
-            ),
+            ) + qnnOptions,
         )
         // Keep the compiled form for the chip, so that it is compiled once.
         keepIn?.let {
@@ -125,7 +140,7 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
     /** One window's decoding: it keeps the encoder's output and the decoder's cache from step to step. */
     private inner class Decoding(private val encoderResult: OrtSession.Result) : WhisperModel.Decoding {
         private val hidden = encoderResult.get(0) as OnnxTensor
-        private val empty = OnnxTensor.createTensor(env, FloatBuffer.allocate(0), longArrayOf(1, HEADS, 0, HEAD_SIZE))
+        private val empty = OnnxTensor.createTensor(env, FloatBuffer.allocate(0), longArrayOf(1, pastShape[1], 0, pastShape[3]))
         private var past: OrtSession.Result? = null
         private var first: OrtSession.Result? = null
 
@@ -180,8 +195,5 @@ class OrtWhisperModel(encoderFile: File, decoderFile: File, useNpu: Boolean, cac
 
         /** The encoder's input: one window of [LogMel.BANDS] by [LogMel.FRAMES]. */
         val INPUT_SHAPE = longArrayOf(1, LogMel.BANDS.toLong(), LogMel.FRAMES.toLong())
-
-        const val HEADS = 8L
-        const val HEAD_SIZE = 64L
     }
 }

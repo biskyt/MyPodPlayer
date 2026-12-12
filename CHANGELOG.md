@@ -28,7 +28,7 @@
 - A scan that Android stopped starts again when the app opens.
 - Settings › Scan log shows what each scan did and how long it took.
 - Only one scan runs at a time, and Whisper runs its encoder on the NPU.
-- Settings › Speech model: choose Whisper base.en or Qualcomm's Whisper-Base, all on the NPU.
+- Settings › Speech model: choose one of five speech models, some on the NPU.
 - Settings › Test speech models runs each model on a test minute and shares a report.
 - Each scan keeps its transcript as subtitles, and the episode's page shows it.
 - The scan's progress shows how far the current step is.

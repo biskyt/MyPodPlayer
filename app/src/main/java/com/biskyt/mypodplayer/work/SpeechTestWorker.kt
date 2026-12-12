@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.BuildConfig
 import com.biskyt.mypodplayer.PodApp
 import com.biskyt.mypodplayer.data.Http
@@ -34,44 +35,41 @@ class SpeechTestWorker(context: Context, params: WorkerParameters) : CoroutineWo
         Foreground.show(this, Foreground.TEST_NOTE, "Speech test")
         line("MyPodPlayer ${BuildConfig.VERSION_NAME} speech test, ${LocalDateTime.now()}")
         line("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, chip ${chip()}")
+        val summary = mutableListOf<String>()
         try {
-            for (model in SpeechModel.entries) {
+            val ready = SpeechModel.entries.filter { model ->
                 val files = c.speechFiles.getValue(model)
-                if (!files.ready()) {
-                    line("Downloading ${model.label}…")
+                if (files.ready()) return@filter true
+                line("Downloading ${model.label}…")
+                try {
                     downloadModel(c.http, files) { share ->
                         setProgress(workDataOf(PART to "Download: ${model.label}", Jobs.PROGRESS to share))
                         Foreground.show(this@SpeechTestWorker, Foreground.TEST_NOTE, "Speech test: download ${model.label}", share)
                     }
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                    line("The download of ${model.label} failed: ${e.javaClass.simpleName}: ${e.message}")
+                    summary += "${model.label}: not downloaded"
+                    false
                 }
             }
             val clip = clip(c.http)
             line("Audio: the first ${CLIP_MS / 1000} s of \"$TITLE\" (${clip.length() / 1024} KB)")
-            for (model in SpeechModel.entries) {
+            // Each NPU model runs with QNN's own settings, then with the chip's numbers given to it.
+            val runs = ready.flatMap { model -> if (model.onNpu) listOf(model to false, model to true) else listOf(model to false) }
+            for ((model, chip) in runs) {
+                val name = model.label + if (chip) ", with the chip's numbers" else ""
                 line("")
-                line("== ${model.label}")
-                setProgress(workDataOf(PART to model.label))
-                Foreground.show(this, Foreground.TEST_NOTE, "Speech test: ${model.label}")
-                val start = System.currentTimeMillis()
-                try {
-                    val done = c.transcriptGate.withLock {
-                        withContext(Dispatchers.Default) { c.whisper.transcribe(clip, listOf(0L..CLIP_MS), model, log = ::line) { } }
-                    }
-                    val seconds = (System.currentTimeMillis() - start) / 1000.0
-                    line(
-                        "Engine: ${done.engine}. Total: %.1f s for %d s of audio (%.1fx real time)".format(
-                            seconds,
-                            CLIP_MS / 1000,
-                            CLIP_MS / 1000.0 / seconds
-                        )
-                    )
-                    line("Words: ${done.cues.joinToString(" ") { it.text }.take(MAX_WORDS)}")
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                    line("Failed: ${e.javaClass.simpleName}: ${e.message}")
-                }
+                line("== $name")
+                setProgress(workDataOf(PART to name))
+                Foreground.show(this, Foreground.TEST_NOTE, "Speech test: $name")
+                summary += testModel(c, clip, model, chip, ::line).let { "$name: $it" }
             }
+            line("")
+            line("== Summary (estimates for a 1-hour episode: the whole of it, and the first and last 10 minutes only)")
+            summary.forEach(::line)
             line("")
             line("End of the test")
         } catch (e: CancellationException) {
@@ -83,6 +81,39 @@ class SpeechTestWorker(context: Context, params: WorkerParameters) : CoroutineWo
         }
         return Result.success()
     }
+
+    /** Runs [model] on [clip], and gives its summary line: where it ran and how fast, or why it failed. */
+    private suspend fun testModel(c: AppContainer, clip: File, model: SpeechModel, chip: Boolean, line: (String) -> Unit): String {
+        val start = System.currentTimeMillis()
+        return try {
+            val done = c.transcriptGate.withLock {
+                withContext(Dispatchers.Default) { c.whisper.transcribe(clip, listOf(0L..CLIP_MS), model, chip, log = line) { } }
+            }
+            val seconds = (System.currentTimeMillis() - start) / 1000.0
+            val perMinute = seconds * MINUTE_MS / CLIP_MS
+            line(
+                "Engine: ${done.engine}. Total: %.1f s for %d s of audio (%.1fx real time)".format(
+                    seconds,
+                    CLIP_MS / 1000,
+                    CLIP_MS / 1000.0 / seconds
+                )
+            )
+            line("Words: ${done.cues.joinToString(" ") { it.text }.take(MAX_WORDS)}")
+            "%s, %.1f s a minute: whole hour %s, first and last 10 min %s".format(
+                done.engine,
+                perMinute,
+                minutes(perMinute * HOUR_MINUTES),
+                minutes(perMinute * SEARCHED_MINUTES),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            line("Failed: ${e.javaClass.simpleName}: ${e.message}")
+            "failed (${e.message?.take(MAX_REASON) ?: e.javaClass.simpleName})"
+        }
+    }
+
+    private fun minutes(seconds: Double) = if (seconds < MINUTE_S) "%.0f s".format(seconds) else "%.1f min".format(seconds / MINUTE_S)
 
     private fun chip(): String = if (Build.VERSION.SDK_INT >=
         Build.VERSION_CODES.S
@@ -117,6 +148,11 @@ class SpeechTestWorker(context: Context, params: WorkerParameters) : CoroutineWo
         private const val CLIP_BYTES = 2L shl 20
         private const val CLIP_MS = 60_000L
         private const val MAX_WORDS = 600
+        private const val MAX_REASON = 120
+        private const val MINUTE_MS = 60_000.0
+        private const val MINUTE_S = 60.0
+        private const val HOUR_MINUTES = 60
+        private const val SEARCHED_MINUTES = 20
 
         fun reportFile(context: Context) = File(context.filesDir, "reports/speech-test.txt")
     }

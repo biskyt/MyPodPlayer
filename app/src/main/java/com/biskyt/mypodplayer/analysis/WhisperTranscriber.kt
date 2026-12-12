@@ -4,6 +4,7 @@ import android.content.Context
 import android.system.Os
 import com.biskyt.mypodplayer.core.ads.Cue
 import com.biskyt.mypodplayer.core.ads.ShortList
+import com.biskyt.mypodplayer.core.whisper.CtcModel
 import com.biskyt.mypodplayer.core.whisper.LogMel
 import com.biskyt.mypodplayer.core.whisper.OrtWhisperModel
 import com.biskyt.mypodplayer.core.whisper.QnnWhisperModel
@@ -34,24 +35,40 @@ class WhisperFiles(context: Context, val model: SpeechModel) {
             Part(DECODER, "$HF_BASE_EN/onnx/decoder_model_merged_int8.onnx", 53_692_803),
             Part(VOCAB, "$HF_BASE_EN/vocab.json", 999_186),
         )
+        SpeechModel.WHISPER_TINY_EN -> listOf(
+            Part(ENCODER, "$HF_TINY_EN/onnx/encoder_model.onnx", 32_904_992),
+            Part(DECODER, "$HF_TINY_EN/onnx/decoder_model_merged_int8.onnx", 30_718_858),
+            Part(VOCAB, "$HF_TINY_EN/vocab.json", 999_186),
+        )
         // Qualcomm's release v0.55.0, built with QNN 2.42: the app's QNN runtime is 2.42 too. Later releases need 2.50.
-        SpeechModel.QUALCOMM_BASE -> listOf(
-            Part(
-                "qualcomm.zip",
-                "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/whisper_base/releases/v0.55.0/" +
-                    "whisper_base-precompiled_qnn_onnx-float-qualcomm_snapdragon_8gen3.zip",
-                180_643_085,
-                unpacked = mapOf(
-                    QNN_ENCODER to 1_556,
-                    "encoder_qairt_context.bin" to 49_459_200,
-                    QNN_DECODER to 4_483,
-                    "decoder_qairt_context.bin" to 151_855_104,
-                ),
-            ),
-            // The multilingual word list of OpenAI's whisper-base, which Qualcomm's model was made from.
-            Part(VOCAB, "https://huggingface.co/openai/whisper-base/resolve/e37978b90ca9030d5170a5c07aadb050351a65bb/vocab.json", 835_550),
+        SpeechModel.QUALCOMM_BASE -> qualcomm("whisper_base", 180_643_085, qnnFiles(1_556, 49_459_200, 4_483, 151_855_104))
+        SpeechModel.QUALCOMM_TINY -> qualcomm("whisper_tiny", 105_721_734, qnnFiles(1_136, 19_869_696, 3_163, 97_161_216))
+        SpeechModel.WAV2VEC2 -> listOf(
+            Part(CTC_MODEL, "$HF_WAV2VEC2/onnx/model_int8.onnx", 95_212_776),
+            Part(VOCAB, "$HF_WAV2VEC2/vocab.json", 358),
         )
     }
+
+    /** The four files in one of Qualcomm's zips, with their sizes. */
+    private fun qnnFiles(encoderOnnx: Long, encoderBin: Long, decoderOnnx: Long, decoderBin: Long) = mapOf(
+        QNN_ENCODER to encoderOnnx,
+        "encoder_qairt_context.bin" to encoderBin,
+        QNN_DECODER to decoderOnnx,
+        "decoder_qairt_context.bin" to decoderBin,
+    )
+
+    /** One of Qualcomm's zips for the Snapdragon 8 Gen 3, and the multilingual word list of OpenAI's Whisper. */
+    private fun qualcomm(name: String, zip: Long, unpacked: Map<String, Long>) = listOf(
+        Part(
+            "qualcomm.zip",
+            "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/$name/releases/v0.55.0/" +
+                "$name-precompiled_qnn_onnx-float-qualcomm_snapdragon_8gen3.zip",
+            zip,
+            unpacked = unpacked,
+        ),
+        // The multilingual word list of OpenAI's Whisper (the same for tiny and base).
+        Part(VOCAB, "https://huggingface.co/openai/whisper-base/resolve/e37978b90ca9030d5170a5c07aadb050351a65bb/vocab.json", 835_550),
+    )
 
     val totalBytes get() = parts.sumOf { it.bytes }
 
@@ -74,9 +91,14 @@ class WhisperFiles(context: Context, val model: SpeechModel) {
         const val VOCAB = "vocab.json"
         const val QNN_ENCODER = "encoder.onnx"
         const val QNN_DECODER = "decoder.onnx"
+        const val CTC_MODEL = "model_int8.onnx"
 
         private const val HF_BASE_EN = "https://huggingface.co/onnx-community/whisper-base.en/resolve/" +
             "51eefc0af78b103839eda9e7e4f4186acc6517fe"
+        private const val HF_TINY_EN = "https://huggingface.co/onnx-community/whisper-tiny.en/resolve/" +
+            "794207fec2761281fe63a23a94b7e9f53a4efbc1"
+        private const val HF_WAV2VEC2 = "https://huggingface.co/onnx-community/wav2vec2-base-960h-ONNX/resolve/" +
+            "729c1a6730fb549c20a1c73a3d3f96f11020225e"
     }
 }
 
@@ -119,52 +141,75 @@ class WhisperTranscriber(
             .start()
         logcat.inputStream.bufferedReader().use { it.readLines() }
     }.getOrDefault(emptyList())
-        .filter { line -> NPU_WORDS.any { line.contains(it, ignoreCase = true) } && "ScanLog" !in line }
+        // QNN's lines, and every warning or error: ONNX Runtime's other lines (memory, graph steps) say nothing of the NPU.
+        .filter { line ->
+            "ScanLog" !in line && (NPU_WORDS.any { line.contains(it, ignoreCase = true) } || ERROR_LINE.containsMatchIn(line))
+        }
         .takeLast(MAX_SYSTEM_LINES)
 
+    /** An open speech model: where it runs, and how it makes the cues of some audio. */
+    private class Opened(val engine: String, val model: AutoCloseable, val cues: (FloatArray, Long, (Float) -> Unit) -> List<Cue>)
+
     /**
-     * Opens [speech]'s model. When it does not start on the NPU, the log says why, with the system log's NPU lines.
-     * A Qualcomm model that does not start at all fails, with the same lines.
+     * Opens [speech]'s model. [chipNumbers] gives QNN the chip's numbers, where the app knows them ([QnnChip]). When a
+     * model does not start on the NPU, the log says why, with the system log's NPU lines. A Qualcomm model that does
+     * not start at all fails, with the same lines.
      */
-    private fun open(speech: SpeechModel, log: (String) -> Unit): WhisperModel {
+    private fun open(speech: SpeechModel, chipNumbers: Boolean, log: (String) -> Unit): Opened {
         val f = files.getValue(speech)
         npuPathSet
+        val qnn = if (chipNumbers) QnnChip.options() else emptyMap()
         val opening = System.currentTimeMillis()
-        val model = try {
+        val vocab = f.file(WhisperFiles.VOCAB).readText()
+        val opened = try {
             when (speech) {
-                SpeechModel.WHISPER_BASE_EN -> {
+                SpeechModel.WHISPER_BASE_EN, SpeechModel.WHISPER_TINY_EN -> {
                     val cacheDir = File(context.cacheDir, "whisper").apply { mkdirs() }
-                    OrtWhisperModel(f.file(WhisperFiles.ENCODER), f.file(WhisperFiles.DECODER), useNpu = true, cacheDir = cacheDir)
+                    whisper(
+                        OrtWhisperModel(f.file(WhisperFiles.ENCODER), f.file(WhisperFiles.DECODER), true, cacheDir, qnnOptions = qnn),
+                        vocab
+                    )
                 }
-                SpeechModel.QUALCOMM_BASE -> QnnWhisperModel(f.file(WhisperFiles.QNN_ENCODER), f.file(WhisperFiles.QNN_DECODER))
+                SpeechModel.QUALCOMM_BASE, SpeechModel.QUALCOMM_TINY ->
+                    whisper(QnnWhisperModel(f.file(WhisperFiles.QNN_ENCODER), f.file(WhisperFiles.QNN_DECODER), qnn), vocab)
+                SpeechModel.WAV2VEC2 -> CtcModel(f.file(WhisperFiles.CTC_MODEL), vocab).let { m -> Opened("CPU", m, m::transcribe) }
             }
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             log("${speech.label} did not start: ${e.message ?: e.javaClass.simpleName}")
             logNpuLines(log)
             throw e
         }
-        log("${speech.label} is ready on the ${model.engine} after ${seconds(opening)}")
-        (model as? OrtWhisperModel)?.npuError?.let { error ->
+        log(
+            "${speech.label} is ready on the ${opened.engine} after ${seconds(opening)}" +
+                if (qnn.isEmpty()) "" else " (chip's numbers: $qnn)"
+        )
+        ((opened.model as? OrtWhisperModel)?.npuError)?.let { error ->
             log("The NPU did not start: $error")
             logNpuLines(log)
         }
-        return model
+        return opened
+    }
+
+    private fun whisper(model: WhisperModel, vocab: String): Opened {
+        val whisper = Whisper(model, WhisperText.parse(vocab, model.tokens))
+        return Opened(model.engine, model, whisper::transcribe)
     }
 
     /**
      * The cues of each range of [file] (in ms), made with [speech]'s model. [progress] gets how far the whole job is,
-     * from 0 to 1. [log] gets each step's time.
+     * from 0 to 1. [log] gets each step's time. [chipNumbers]: see [open].
      */
+    @Suppress("LongParameterList")
     fun transcribe(
         file: File,
         ranges: List<LongRange>,
         speech: SpeechModel,
+        chipNumbers: Boolean = true,
         log: (String) -> Unit = this.log,
         progress: (Float) -> Unit,
     ): Transcribed {
-        val vocab = files.getValue(speech).file(WhisperFiles.VOCAB).readText()
-        return open(speech, log).use { model ->
-            val whisper = Whisper(model, WhisperText.parse(vocab, model.tokens))
+        val opened = open(speech, chipNumbers, log)
+        return opened.model.use {
             val total = ranges.sumOf { it.last - it.first }.coerceAtLeast(1)
             var done = 0L
             val cues = ranges.flatMap { pieces(it) }.flatMap { range ->
@@ -176,7 +221,7 @@ class WhisperTranscriber(
                 val audio = FloatArray(shorts.size) { shorts[it] / 32768f }
                 val span = range.last - range.first
                 var windowStart = System.currentTimeMillis()
-                val cues = whisper.transcribe(audio, range.first) { part ->
+                val cues = opened.cues(audio, range.first) { part ->
                     log("Transcript to ${clock(range.first + (span * part).toLong())} took ${seconds(windowStart)}")
                     windowStart = System.currentTimeMillis()
                     progress((done + span * part) / total)
@@ -184,7 +229,7 @@ class WhisperTranscriber(
                 done += span
                 cues
             }
-            Transcribed(cues, model.engine)
+            Transcribed(cues, opened.engine)
         }
     }
 }
@@ -203,7 +248,32 @@ private const val PIECE_MS = 10 * 60_000L
 private val SYSTEM_DSP_FOLDERS = listOf("/odm/lib/rfsa/adsp", "/vendor/lib/rfsa/adsp", "/vendor/dsp/cdsp", "/system/lib/rfsa/adsp", "/dsp")
 
 /** Words in the system log's lines about the NPU. */
-private val NPU_WORDS = listOf("qnn", "htp", "fastrpc", "adsprpc", "onnxruntime", "dsp")
+private val NPU_WORDS = listOf("qnn", "htp", "fastrpc", "adsprpc", "dsp", "cdsp", "rpcmem")
+
+/** A system log line at the warning or error level ("W/" or "E/" in the brief format). */
+private val ERROR_LINE = Regex("^[WE]/")
 
 /** The most system log lines that a failed NPU start adds to the scan log. */
 private const val MAX_SYSTEM_LINES = 60
+
+/**
+ * The QNN options that name the phone's chip, where the app knows them. Given these, QNN does not ask the phone for
+ * the chip's details. On the owner's Fold 6 (Android 17), QNN could not make its NPU device without them: "Failed to
+ * create device. Error: QNN_DEVICE_ERROR_INVALID_CONFIG" (speech test, 2026-12-12). The numbers come from Qualcomm's
+ * own model files for the chip (metadata.json: soc_model 57, htp_version 75 for the SM8650).
+ */
+object QnnChip {
+    private val known = mapOf("SM8650" to ("57" to "75"))
+
+    fun options(): Map<String, String> {
+        val soc = if (android.os.Build.VERSION.SDK_INT >=
+            android.os.Build.VERSION_CODES.S
+        ) {
+            android.os.Build.SOC_MODEL
+        } else {
+            return emptyMap()
+        }
+        val (model, arch) = known[soc] ?: return emptyMap()
+        return mapOf("soc_model" to model, "htp_arch" to arch)
+    }
+}

@@ -19,7 +19,12 @@ import java.nio.ShortBuffer
  * [MASK_LENGTH] that opens one place from the right at each step, as in Qualcomm's own app. Values are 16-bit floats.
  * A session that has any part off the NPU is refused: then the scan says why.
  */
-class QnnWhisperModel(encoderFile: File, decoderFile: File) : WhisperModel {
+class QnnWhisperModel(
+    encoderFile: File,
+    decoderFile: File,
+    /** More QNN options, such as the chip's numbers (`soc_model`, `htp_arch`). */
+    private val qnnOptions: Map<String, String> = emptyMap(),
+) : WhisperModel {
     private val env = OrtEnvironment.getEnvironment(OrtLoggingLevel.ORT_LOGGING_LEVEL_INFO, "MyPodPlayer")
 
     override val engine = "NPU"
@@ -34,13 +39,26 @@ class QnnWhisperModel(encoderFile: File, decoderFile: File) : WhisperModel {
         throw e
     }
 
+    /** The decoder's layers, and each cache's shape (heads, 1, head size, places), read from the model: base or tiny. */
+    private val layers = decoder.inputNames.count { it.startsWith("k_cache_self_") }
+    private val keyShape = (decoder.inputInfo.getValue("k_cache_self_0_in").info as ai.onnxruntime.TensorInfo).shape
+    private val valueShape = (decoder.inputInfo.getValue("v_cache_self_0_in").info as ai.onnxruntime.TensorInfo).shape
+
+    /** The cache names of each layer, made once. */
+    private val crossKeys = Array(layers) { "k_cache_cross_$it" }
+    private val crossValues = Array(layers) { "v_cache_cross_$it" }
+    private val selfKeysIn = Array(layers) { "k_cache_self_${it}_in" }
+    private val selfValuesIn = Array(layers) { "v_cache_self_${it}_in" }
+    private val selfKeysOut = Array(layers) { "k_cache_self_${it}_out" }
+    private val selfValuesOut = Array(layers) { "v_cache_self_${it}_out" }
+
     /** The empty self-attention caches of the first step, the same for each window. */
-    private val emptyKey = zeros(longArrayOf(HEADS, 1, HEAD_SIZE, SELF_LENGTH.toLong()))
-    private val emptyValue = zeros(longArrayOf(HEADS, 1, SELF_LENGTH.toLong(), HEAD_SIZE))
+    private val emptyKey = zeros(keyShape)
+    private val emptyValue = zeros(valueShape)
 
     private fun options() = OrtSession.SessionOptions().apply {
         setSessionLogLevel(OrtLoggingLevel.ORT_LOGGING_LEVEL_INFO)
-        addQnn(mapOf("backend_path" to "libQnnHtp.so", "htp_performance_mode" to "burst"))
+        addQnn(mapOf("backend_path" to "libQnnHtp.so", "htp_performance_mode" to "burst") + qnnOptions)
         addConfigEntry("session.disable_cpu_ep_fallback", "1")
     }
 
@@ -63,9 +81,9 @@ class QnnWhisperModel(encoderFile: File, decoderFile: File) : WhisperModel {
 
         /** The decoder's inputs: the cross caches are the same at each step, so they go in once. */
         private val inputs = HashMap<String, OnnxTensor>().apply {
-            for (layer in 0 until LAYERS) {
-                put(CROSS_KEYS[layer], cross.tensor(CROSS_KEYS[layer]))
-                put(CROSS_VALUES[layer], cross.tensor(CROSS_VALUES[layer]))
+            for (layer in 0 until layers) {
+                put(crossKeys[layer], cross.tensor(crossKeys[layer]))
+                put(crossValues[layer], cross.tensor(crossValues[layer]))
             }
         }
 
@@ -88,9 +106,9 @@ class QnnWhisperModel(encoderFile: File, decoderFile: File) : WhisperModel {
                 inputs["input_ids"] = ids
                 inputs["position_ids"] = position
                 inputs["attention_mask"] = attention
-                for (layer in 0 until LAYERS) {
-                    inputs[SELF_KEYS_IN[layer]] = self?.tensor(SELF_KEYS_OUT[layer]) ?: emptyKey
-                    inputs[SELF_VALUES_IN[layer]] = self?.tensor(SELF_VALUES_OUT[layer]) ?: emptyValue
+                for (layer in 0 until layers) {
+                    inputs[selfKeysIn[layer]] = self?.tensor(selfKeysOut[layer]) ?: emptyKey
+                    inputs[selfValuesIn[layer]] = self?.tensor(selfValuesOut[layer]) ?: emptyValue
                 }
                 val out = decoder.run(inputs)
                 // The new caches replace the old ones, which this run read: they can go now.
@@ -123,10 +141,6 @@ class QnnWhisperModel(encoderFile: File, decoderFile: File) : WhisperModel {
     private fun OrtSession.Result.tensor(name: String) = get(name).get() as OnnxTensor
 
     companion object {
-        /** Whisper-Base's decoder: 6 layers of 8 heads of 64. */
-        const val LAYERS = 6
-        const val HEADS = 8L
-        const val HEAD_SIZE = 64L
 
         /** The decoder's fixed caches: [SELF_LENGTH] past tokens, and a mask one longer (the token of this step). */
         const val SELF_LENGTH = 199
@@ -137,13 +151,5 @@ class QnnWhisperModel(encoderFile: File, decoderFile: File) : WhisperModel {
         val MASKED: Short = Half.fromFloat(-100f)
 
         private val INPUT_SHAPE = longArrayOf(1, LogMel.BANDS.toLong(), LogMel.FRAMES.toLong())
-
-        /** The cache names of each layer, made once. */
-        private val CROSS_KEYS = Array(LAYERS) { "k_cache_cross_$it" }
-        private val CROSS_VALUES = Array(LAYERS) { "v_cache_cross_$it" }
-        private val SELF_KEYS_IN = Array(LAYERS) { "k_cache_self_${it}_in" }
-        private val SELF_VALUES_IN = Array(LAYERS) { "v_cache_self_${it}_in" }
-        private val SELF_KEYS_OUT = Array(LAYERS) { "k_cache_self_${it}_out" }
-        private val SELF_VALUES_OUT = Array(LAYERS) { "v_cache_self_${it}_out" }
     }
 }

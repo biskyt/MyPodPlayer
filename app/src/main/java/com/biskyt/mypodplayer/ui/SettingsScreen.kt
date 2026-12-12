@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -31,8 +33,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.work.WorkManager
@@ -120,15 +124,25 @@ fun SettingsScreen(container: AppContainer) {
             ) { on -> update { it.copy(whisper = on) } }
             if (s.whisper) {
                 SectionTitle("Speech model")
-                ChoiceRow(SpeechModel.entries.map { it to it.label }, s.speechModel) { m -> update { it.copy(speechModel = m) } }
-                Hint(
-                    when (s.speechModel) {
-                        SpeechModel.WHISPER_BASE_EN ->
-                            "OpenAI's Whisper base.en. Its encoder runs on the NPU where it can, its decoder on the CPU."
-                        SpeechModel.QUALCOMM_BASE ->
-                            "Qualcomm's Whisper-Base for the Snapdragon 8 Gen 3, all on the NPU. From Qualcomm AI Hub, Apache License 2.0."
-                    },
-                )
+                // Five models do not fit in one row: one line each, with what it is under it.
+                SpeechModel.entries.forEach { m ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .selectable(selected = s.speechModel == m, role = Role.RadioButton) { update { it.copy(speechModel = m) } }
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = s.speechModel == m, onClick = null)
+                        Column(Modifier.weight(1f)) {
+                            Text(m.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                modelHint(m),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 SpeechModelFiles(container, s.speechModel)
                 SpeechTest(container)
             }
@@ -246,6 +260,15 @@ fun SettingsScreen(container: AppContainer) {
             confirmButton = { TextButton(onClick = { report = null }) { Text("OK") } },
         )
     }
+}
+
+/** What each speech model is, in one line. */
+private fun modelHint(model: SpeechModel) = when (model) {
+    SpeechModel.WHISPER_BASE_EN -> "OpenAI's Whisper. Its encoder runs on the NPU where it can, its decoder on the CPU."
+    SpeechModel.WHISPER_TINY_EN -> "A smaller Whisper: faster, with less accurate words."
+    SpeechModel.QUALCOMM_BASE -> "Qualcomm's Whisper for the Snapdragon 8 Gen 3, all on the NPU. Apache License 2.0."
+    SpeechModel.QUALCOMM_TINY -> "Qualcomm's smaller Whisper, all on the NPU. Apache License 2.0."
+    SpeechModel.WAV2VEC2 -> "Meta's Wav2Vec2: all the words in one pass, on the CPU. Poorer words on talk. Apache License 2.0."
 }
 
 /** A speech model's files: on the phone, downloading (with its progress), or a button to download them now. */
