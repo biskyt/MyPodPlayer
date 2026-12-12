@@ -165,6 +165,7 @@ class Converters {
     @TypeConverter fun adsToText(value: AdSettings): String = json.encodeToString(AdSettings.serializer(), value)
 
     @TypeConverter fun textToAds(value: String): AdSettings = runCatching { json.decodeFromString(AdSettings.serializer(), value) }
+        .map { AdSettings.fromSaved(value, it) }
         .getOrDefault(AdSettings())
 
     @TypeConverter fun segmentsToText(value: List<Segment>): String = json.encodeToString(value)

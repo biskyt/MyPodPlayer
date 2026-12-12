@@ -171,7 +171,7 @@ class ShowDefaultsTest {
             autoDownload = false,
             keepDownloads = 7,
             speed = 1.5f,
-            ads = com.biskyt.mypodplayer.core.ads.AdSettings(find = true, withoutInsertedAds = false, skipSponsors = true),
+            ads = com.biskyt.mypodplayer.core.ads.AdSettings(find = true, withoutInsertedAds = false, compare = false),
         )
         // The same subscription time: each takes the clock's time, which can move between the two.
         val plain = ShowEntity(feedUrl = show.feedUrl, title = show.title, subscribedAt = show.subscribedAt)

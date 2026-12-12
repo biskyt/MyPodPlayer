@@ -28,9 +28,8 @@
 - A scan that Android stopped starts again when the app opens.
 - Settings › Scan log shows what each scan did and how long it took.
 - Only one scan runs at a time.
-- Transcripts come from Qualcomm's Whisper on the NPU by default: an hour of audio takes about 3 minutes.
-- Settings › Speech model: choose one of five speech models, some on the NPU.
-- Settings › Test speech models runs each model on a test minute and shares a report.
+- Settings › Skip chooses for every podcast: adverts and sponsor messages, intros, and outros. To keep a podcast's adverts, turn off its scan.
+- The app chooses its speech model: on the Snapdragon 8 Gen 3, Qualcomm's Whisper on the NPU reads an hour in about 3 minutes.
 - Each scan keeps its transcript as subtitles, and the episode's page shows it.
 - The scan's progress shows how far the current step is.
 - The episode that plays stays in Up next until it ends.

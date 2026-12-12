@@ -25,7 +25,12 @@ class MainActivity : ComponentActivity() {
         askForNotifications()
         // A repair for data from before the one list: each download is in the queue. Only when the app opens, not
         // each time WorkManager starts the app's process for a download or a scan.
-        if (savedInstanceState == null) container.scope.launch { container.queueAllDownloads() }
+        if (savedInstanceState == null) {
+            container.scope.launch {
+                container.queueAllDownloads()
+                container.removeOldModels()
+            }
+        }
     }
 
     /**

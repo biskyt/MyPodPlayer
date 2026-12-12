@@ -7,8 +7,11 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.biskyt.mypodplayer.core.ads.AdSettings
+import com.biskyt.mypodplayer.core.ads.Skips
 import com.biskyt.mypodplayer.core.schedule.DailyTime
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
@@ -31,14 +34,19 @@ data class Settings(
     /** The country for Discover's search and chart. */
     val country: String = Locale.getDefault().country.ifEmpty { "GB" },
     val showDefaults: ShowDefaults = ShowDefaults(),
+    /** What the player skips, for every show (the owner, 2026-12-12). */
+    val skips: Skips = Skips(),
     /** A short, soft tone when the player skips an advert or another part (the owner, 2026-12-12). */
     val skipBleep: Boolean = true,
     /** A podcast's page lists only the episodes not played yet. */
     val hidePlayed: Boolean = false,
     /** Keeps each scan's transcript next to the episode, as subtitles (the owner, 2026-12-12). */
     val keepTranscripts: Boolean = true,
-    /** The model that makes transcripts (Settings › Speech model). */
-    val speechModel: SpeechModel = SpeechModel.QUALCOMM_BASE,
+    /**
+     * The NPU model did not start on this phone, in the app as installed at this time (`lastUpdateTime`):
+     * transcripts use the CPU model until the app is updated. 0: no failure.
+     */
+    val npuFailedFor: Long = 0,
 )
 
 private val Context.store: DataStore<Preferences> by preferencesDataStore(name = "settings")
@@ -59,9 +67,12 @@ class SettingsRepository(private val context: Context) {
         val country = stringPreferencesKey("country")
         val showDefaults = stringPreferencesKey("show_defaults")
         val skipBleep = booleanPreferencesKey("skip_bleep")
+        val skipAdverts = booleanPreferencesKey("skip_adverts")
+        val skipIntros = booleanPreferencesKey("skip_intros")
+        val skipOutros = booleanPreferencesKey("skip_outros")
         val hidePlayed = booleanPreferencesKey("hide_played")
         val keepTranscripts = booleanPreferencesKey("keep_transcripts")
-        val speechModel = stringPreferencesKey("speech_model")
+        val npuFailedFor = longPreferencesKey("npu_failed_for")
     }
 
     val settings: Flow<Settings> = context.store.data.map(::read)
@@ -79,14 +90,21 @@ class SettingsRepository(private val context: Context) {
             whisper = p[Keys.whisper] ?: d.whisper,
             country = p[Keys.country] ?: d.country,
             skipBleep = p[Keys.skipBleep] ?: d.skipBleep,
+            skips = readSkips(p, d.skips),
             hidePlayed = p[Keys.hidePlayed] ?: d.hidePlayed,
             keepTranscripts = p[Keys.keepTranscripts] ?: d.keepTranscripts,
-            speechModel = SpeechModel.named(p[Keys.speechModel]),
+            npuFailedFor = p[Keys.npuFailedFor] ?: d.npuFailedFor,
             showDefaults =
-            p[Keys.showDefaults]?.let { saved -> runCatching { json.decodeFromString<ShowDefaults>(withoutOff(saved)) }.getOrNull() }
+            p[Keys.showDefaults]?.let { saved -> runCatching { readDefaults(saved) }.getOrNull() }
                 ?: d.showDefaults,
         )
     }
+
+    private fun readDefaults(saved: String) =
+        json.decodeFromString<ShowDefaults>(withoutOff(saved)).let { it.copy(ads = AdSettings.fromSaved(saved, it.ads)) }
+
+    private fun readSkips(p: Preferences, d: Skips) =
+        Skips(p[Keys.skipAdverts] ?: d.adverts, p[Keys.skipIntros] ?: d.intros, p[Keys.skipOutros] ?: d.outros)
 
     suspend fun current(): Settings = settings.first()
 
@@ -105,9 +123,12 @@ class SettingsRepository(private val context: Context) {
             p[Keys.country] = new.country
             p[Keys.showDefaults] = json.encodeToString(new.showDefaults)
             p[Keys.skipBleep] = new.skipBleep
+            p[Keys.skipAdverts] = new.skips.adverts
+            p[Keys.skipIntros] = new.skips.intros
+            p[Keys.skipOutros] = new.skips.outros
             p[Keys.hidePlayed] = new.hidePlayed
             p[Keys.keepTranscripts] = new.keepTranscripts
-            p[Keys.speechModel] = new.speechModel.name
+            p[Keys.npuFailedFor] = new.npuFailedFor
         }
     }
 }
@@ -116,23 +137,23 @@ class SettingsRepository(private val context: Context) {
 internal fun withoutOff(savedDefaults: String) = savedDefaults.replace("\"queueMode\":\"OFF\"", "\"queueMode\":\"ROTATION\"")
 
 /**
- * The speech models that make transcripts on the phone (the owner, 2026-12-12: all of them, to compare them; the ones
- * not needed go later).
- * - [WHISPER_BASE_EN], [WHISPER_TINY_EN]: Hugging Face's ONNX copies of OpenAI's English Whisper, on the CPU. They are
- *   made for the CPU: on the Fold 6's NPU, base.en's encoder gave only "when, when, the first…" (speech lab, 2026-12-12).
- * - [QUALCOMM_BASE], [QUALCOMM_TINY]: Qualcomm's Whisper, compiled for the Snapdragon 8 Gen 3, all of it on the NPU.
- * - [WAV2VEC2]: a CTC model (Wav2Vec2 base 960h) on the CPU: all the words in one pass, with no word-by-word decoder.
+ * The speech models that the app can use. The app chooses one itself (the owner, 2026-12-12: "The final app will auto
+ * select the best option for the device type"). The speech lab (`spikes/speech-lab`) compares the models.
+ * - [QUALCOMM_BASE]: Qualcomm's Whisper-Base, all on the NPU. Its files are built for the Snapdragon 8 Gen 3 only. In
+ *   the lab it gave the best words and found the most adverts, 22 times as fast as real time, with little CPU.
+ * - [WHISPER_TINY_EN]: OpenAI's English Whisper-Tiny on the CPU, for every other phone: the lab's fastest CPU model
+ *   with good words.
  */
 enum class SpeechModel(val label: String, val onNpu: Boolean) {
-    WHISPER_BASE_EN("Whisper base.en (CPU)", onNpu = false),
-    WHISPER_TINY_EN("Whisper tiny.en (CPU)", onNpu = false),
     QUALCOMM_BASE("Qualcomm Whisper-Base (NPU)", onNpu = true),
-    QUALCOMM_TINY("Qualcomm Whisper-Tiny (NPU)", onNpu = true),
-    WAV2VEC2("Wav2Vec2 (CTC, CPU)", onNpu = false),
+    WHISPER_TINY_EN("Whisper tiny.en (CPU)", onNpu = false),
     ;
 
     companion object {
-        /** The model of this name, else the default (a name from another build). */
-        fun named(name: String?) = entries.firstOrNull { it.name == name } ?: QUALCOMM_BASE
+        /** The chip that Qualcomm's files are built for: the Snapdragon 8 Gen 3. */
+        const val NPU_CHIP = "SM8650"
+
+        /** The model for a phone with [chip]. After the NPU failed ([npuFailed]), the CPU model. */
+        fun forPhone(chip: String?, npuFailed: Boolean) = if (chip == NPU_CHIP && !npuFailed) QUALCOMM_BASE else WHISPER_TINY_EN
     }
 }

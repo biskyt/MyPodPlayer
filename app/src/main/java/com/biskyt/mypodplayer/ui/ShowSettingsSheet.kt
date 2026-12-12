@@ -155,7 +155,11 @@ private fun ShowOptionsSheet(
             ChoiceRow(speeds.map { it to (it?.let { s -> "$s×" } ?: "Normal") }, show.speed) { sp -> save { it.copy(speed = sp) } }
 
             SectionTitle("Adverts and sponsors")
-            SwitchRow("Scan for adverts", show.ads.find, "The phone scans each episode after it downloads.") { on ->
+            SwitchRow(
+                "Scan for adverts",
+                show.ads.find,
+                "The phone scans each episode after it downloads. Off: this podcast plays with its adverts. Settings › Skip chooses what is skipped.",
+            ) { on ->
                 ads { it.copy(find = on) }
             }
             if (show.ads.find) {
@@ -196,12 +200,6 @@ private fun ShowOptionsSheet(
                 ) { on ->
                     ads { it.copy(introOutro = on) }
                 }
-
-                SectionTitle("Skip automatically")
-                SwitchRow("Adverts", show.ads.skipAds) { on -> ads { it.copy(skipAds = on) } }
-                SwitchRow("Sponsor messages", show.ads.skipSponsors) { on -> ads { it.copy(skipSponsors = on) } }
-                SwitchRow("Intro", show.ads.skipIntro) { on -> ads { it.copy(skipIntro = on) } }
-                SwitchRow("Outro", show.ads.skipOutro) { on -> ads { it.copy(skipOutro = on) } }
             }
             extra()
             Spacer(Modifier.height(32.dp))

@@ -14,13 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -33,10 +31,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.work.WorkManager
@@ -48,7 +44,6 @@ import com.biskyt.mypodplayer.importer.ImportReport
 import com.biskyt.mypodplayer.importer.OpmlFiles
 import com.biskyt.mypodplayer.importer.PodcastAddict
 import com.biskyt.mypodplayer.work.Jobs
-import com.biskyt.mypodplayer.work.SpeechTestWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -120,32 +115,9 @@ fun SettingsScreen(container: AppContainer) {
             SwitchRow(
                 "Make transcripts on the phone",
                 s.whisper,
-                "For podcasts with no transcript. Whisper runs on the phone, on its NPU if it has one. Nothing leaves the phone.",
+                "For podcasts with no transcript. Whisper runs on the phone, on its NPU where the app can use it. Nothing leaves the phone.",
             ) { on -> update { it.copy(whisper = on) } }
-            if (s.whisper) {
-                SectionTitle("Speech model")
-                // Five models do not fit in one row: one line each, with what it is under it.
-                SpeechModel.entries.forEach { m ->
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .selectable(selected = s.speechModel == m, role = Role.RadioButton) { update { it.copy(speechModel = m) } }
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = s.speechModel == m, onClick = null)
-                        Column(Modifier.weight(1f)) {
-                            Text(m.label, style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                modelHint(m),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-                SpeechModelFiles(container, s.speechModel)
-                SpeechTest(container)
-            }
+            if (s.whisper) SpeechModelFiles(container, container.speechModel(s))
             SwitchRow(
                 "Keep transcripts",
                 s.keepTranscripts,
@@ -153,7 +125,10 @@ fun SettingsScreen(container: AppContainer) {
             ) { on -> update { it.copy(keepTranscripts = on) } }
             ScanLogButton(container)
 
-            SectionTitle("Playback")
+            SectionTitle("Skip")
+            SwitchRow("Adverts and sponsor messages", s.skips.adverts) { on -> update { it.copy(skips = it.skips.copy(adverts = on)) } }
+            SwitchRow("Intros", s.skips.intros) { on -> update { it.copy(skips = it.skips.copy(intros = on)) } }
+            SwitchRow("Outros", s.skips.outros) { on -> update { it.copy(skips = it.skips.copy(outros = on)) } }
             SwitchRow(
                 "Bleep when an advert is skipped",
                 s.skipBleep,
@@ -161,6 +136,8 @@ fun SettingsScreen(container: AppContainer) {
             ) { on ->
                 update { it.copy(skipBleep = on) }
             }
+
+            SectionTitle("Playback")
             StepperRow("Skip back", s.skipBackSeconds, 5..60, label = { "$it s" }) { v -> update { it.copy(skipBackSeconds = v) } }
             StepperRow("Skip forward", s.skipForwardSeconds, 5..120, label = {
                 "$it s"
@@ -262,15 +239,6 @@ fun SettingsScreen(container: AppContainer) {
     }
 }
 
-/** What each speech model is, in one line. */
-private fun modelHint(model: SpeechModel) = when (model) {
-    SpeechModel.WHISPER_BASE_EN -> "OpenAI's Whisper, all on the CPU. Slower, and it uses more battery."
-    SpeechModel.WHISPER_TINY_EN -> "A smaller Whisper, all on the CPU: faster, with less accurate words."
-    SpeechModel.QUALCOMM_BASE -> "Qualcomm's Whisper for the Snapdragon 8 Gen 3, all on the NPU. Apache License 2.0."
-    SpeechModel.QUALCOMM_TINY -> "Qualcomm's smaller Whisper, all on the NPU. Apache License 2.0."
-    SpeechModel.WAV2VEC2 -> "Meta's Wav2Vec2: all the words in one pass, on the CPU. Poorer words on talk. Apache License 2.0."
-}
-
 /** A speech model's files: on the phone, downloading (with its progress), or a button to download them now. */
 @Composable
 private fun SpeechModelFiles(container: AppContainer, model: SpeechModel) {
@@ -295,39 +263,6 @@ private fun SpeechModelFiles(container: AppContainer, model: SpeechModel) {
             }
         }
     }
-}
-
-/**
- * Settings › Test speech models: one button runs the whole test (see [SpeechTestWorker]). It shows the part that runs,
- * and when the test ends, Share sends its report file.
- */
-@Composable
-private fun SpeechTest(container: AppContainer) {
-    val context = LocalContext.current
-    val work by remember { WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(Jobs.SPEECH_TEST) }
-        .collectAsState(initial = emptyList())
-    val info = work.firstOrNull()
-    val running = info != null && !info.state.isFinished
-    if (running) {
-        val part = info.progress.getString(SpeechTestWorker.PART) ?: "Starting"
-        val done = info.progress.getFloat(Jobs.PROGRESS, -1f)
-        Hint("The speech test runs: $part.")
-        if (done >= 0) {
-            LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
-        }
-    } else {
-        Row(Modifier.padding(horizontal = 8.dp)) {
-            TextButton(onClick = { container.jobs.testSpeech() }) { Text("Test speech models") }
-            if (info?.state?.isFinished == true) TextButton(onClick = { shareReport(context) }) { Text("Share the test report") }
-        }
-        Hint("The test downloads each model and one minute of a test episode, then runs each model and writes a report.")
-    }
-}
-
-/** Shares the speech test's report as a file. */
-private fun shareReport(context: android.content.Context) {
-    val file = SpeechTestWorker.reportFile(context)
-    if (file.exists()) shareFile(context, file, "Share the test report")
 }
 
 /** Settings › Scan log: what each scan did and how long it took, with Share and Clear. */

@@ -1,6 +1,7 @@
 package com.biskyt.mypodplayer
 
 import android.content.Context
+import android.os.Build
 import androidx.room.withTransaction
 import com.biskyt.mypodplayer.analysis.Analyzer
 import com.biskyt.mypodplayer.analysis.ScanLog
@@ -18,6 +19,7 @@ import com.biskyt.mypodplayer.data.IN_QUEUE
 import com.biskyt.mypodplayer.data.PodDatabase
 import com.biskyt.mypodplayer.data.QueueRepository
 import com.biskyt.mypodplayer.data.RETRY_FAILED_MS
+import com.biskyt.mypodplayer.data.Settings
 import com.biskyt.mypodplayer.data.SettingsRepository
 import com.biskyt.mypodplayer.data.ShowEntity
 import com.biskyt.mypodplayer.data.SpeechModel
@@ -31,6 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 /** The app's shared parts, made once in [PodApp]. Tests make their own with an in-memory database. */
@@ -44,7 +47,7 @@ class AppContainer(
     val jobs = Jobs(context)
     val queue = QueueRepository(db) { LastPlayed.get(context) }
 
-    /** Each speech model's files on the phone (Settings › Speech model). */
+    /** Each speech model's files on the phone. The app chooses the model itself ([speechModel]). */
     val speechFiles = SpeechModel.entries.associateWith { WhisperFiles(context, it) }
     val scanLog = ScanLog(context)
     val whisper = WhisperTranscriber(context, speechFiles, scanLog::add)
@@ -58,8 +61,9 @@ class AppContainer(
         whisper,
         scanLog::add,
         whisperOn = { settings.current().whisper },
-        speechModel = { settings.current().speechModel },
+        speechModel = { speechModel(settings.current()) },
         fetchModel = { jobs.downloadModel(it) },
+        npuFailed = { npuFailed() },
     )
     val feeds = FeedRepository(db, http, queue, { settings.current().showDefaults }) { topUpDownloads(it) }
     val directory = Directory(http)
@@ -184,6 +188,28 @@ class AppContainer(
         db.episodes().stopAllScans()
     }
 
+    /** When this app was installed or last updated: an NPU failure counts only until the next update. */
+    private val installedAt by lazy { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }
+
+    /** The speech model for this phone: Qualcomm's on the Snapdragon 8 Gen 3, unless its NPU failed; else the CPU model. */
+    fun speechModel(s: Settings) =
+        SpeechModel.forPhone(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else null, s.npuFailedFor == installedAt)
+
+    /** The NPU model did not start: the CPU model until the next update, and the NPU model's files go. */
+    private suspend fun npuFailed() {
+        settings.update { it.copy(npuFailedFor = installedAt) }
+        withContext(Dispatchers.IO) { speechFiles.getValue(SpeechModel.QUALCOMM_BASE).dir.deleteRecursively() }
+    }
+
+    /**
+     * Deletes the files of the speech models that the app no longer has (they were for tests, up to build 11), and the
+     * old speech test's report: up to 600 MB.
+     */
+    suspend fun removeOldModels() = withContext(Dispatchers.IO) {
+        val files = context.filesDir
+        (OLD_MODEL_FOLDERS.map { File(files, it) } + File(files, "reports")).forEach { it.deleteRecursively() }
+    }
+
     /**
      * Starts again the checks and downloads that Android stopped (the charger went, Wi-Fi went, or its time limit
      * passed). With scans that wait or run, the scan worker starts if it does not wait or run already: so no scan is
@@ -251,3 +277,6 @@ private fun EpisodeBrief.wantsDownload(now: Long) = when (download) {
     DownloadState.FAILED -> (failedAt ?: 0) < now - RETRY_FAILED_MS
     else -> false
 }
+
+/** The folders of the speech models that builds 7 to 11 had, for tests. */
+private val OLD_MODEL_FOLDERS = listOf("whisper", "whisper-qualcomm_tiny", "whisper-wav2vec2")

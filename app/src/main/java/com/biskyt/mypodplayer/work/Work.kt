@@ -102,13 +102,6 @@ class Jobs(private val context: Context) {
         work.enqueueUniqueWork(modelWork(model), ExistingWorkPolicy.KEEP, request)
     }
 
-    /** Runs the speech test (see [SpeechTestWorker]): it downloads what it needs itself. */
-    fun testSpeech() {
-        // On Wi-Fi: the test can download both models, about 320 MB.
-        val request = OneTimeWorkRequestBuilder<SpeechTestWorker>().setConstraints(network(wifiOnly = true).build()).build()
-        work.enqueueUniqueWork(SPEECH_TEST, ExistingWorkPolicy.KEEP, request)
-    }
-
     fun checkNow() {
         val request = OneTimeWorkRequestBuilder<RefreshWorker>().setConstraints(network().build()).build()
         work.enqueueUniqueWork("check-now", ExistingWorkPolicy.KEEP, request)
@@ -120,10 +113,9 @@ class Jobs(private val context: Context) {
         const val SCANS = "scans"
         const val DAILY = "daily-check"
         const val MODEL_NAME = "model"
-        const val SPEECH_TEST = "speech-test"
 
-        /** The download of one speech model: the first model keeps its old name, so that a download that runs goes on. */
-        fun modelWork(model: SpeechModel) = if (model == SpeechModel.WHISPER_BASE_EN) "whisper-model" else "model-${model.name}"
+        /** The download of one speech model. */
+        fun modelWork(model: SpeechModel) = "model-${model.name}"
 
         /** The first wait before a try again: 30 s, then 60 s, 2 min, 4 min and so on. */
         const val BACKOFF_S = 30L
@@ -459,7 +451,8 @@ private fun unzip(zip: File, dir: File, names: Map<String, Long>) {
 class ModelWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val c = applicationContext.container
-        val model = SpeechModel.named(inputData.getString(Jobs.MODEL_NAME))
+        // A download of a model that the app no longer has (one for tests, up to build 11) ends at once.
+        val model = SpeechModel.entries.firstOrNull { it.name == inputData.getString(Jobs.MODEL_NAME) } ?: return Result.success()
         val title = "Download: ${model.label}"
         Foreground.show(this, Foreground.MODEL_NOTE, title)
         return try {

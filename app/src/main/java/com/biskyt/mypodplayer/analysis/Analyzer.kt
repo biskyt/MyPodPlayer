@@ -49,6 +49,8 @@ class Analyzer(
     private val speechModel: suspend () -> SpeechModel,
     /** Starts a model's download (on Wi-Fi), when a scan needs it and it is not on the phone yet. */
     private val fetchModel: (SpeechModel) -> Unit,
+    /** The NPU model did not start: from now on, the app uses the CPU model. */
+    private val npuFailed: suspend () -> Unit,
 ) {
     /** [transcript] is the words that the scan read, when it read any: the app can keep them. */
     data class Outcome(val segments: List<Segment>, val notes: List<String>, val transcript: List<Cue>? = null)
@@ -233,19 +235,32 @@ class Analyzer(
                 withContext(Dispatchers.IO) { Transcript.parse(http.text(url), type) }
             !whisperOn() -> error("The feed has no transcript, and transcripts on the phone are off")
             else -> {
-                val model = speechModel()
-                if (!whisper.ready(model)) {
-                    fetchModel(model)
-                    error("${model.label} is not on the phone yet. It downloads on Wi-Fi")
+                val first = speechModel()
+                val (model, done) = try {
+                    first to transcribe(file, area, duration, first, part)
+                } catch (e: NpuNotStarted) {
+                    // From now on, and for this scan too: the CPU model.
+                    npuFailed()
+                    notes += e.message.orEmpty()
+                    val cpu = speechModel()
+                    cpu to transcribe(file, area, duration, cpu, part)
                 }
-                // The transcript is most of the scan's time: its progress moves the ring. One scan runs at a time.
-                val done = whisper.transcribe(file, area.ranges(duration), model, progress = part)
                 notes += "${model.label} ran on the ${done.engine}"
                 done.cues
             }
         }
         return cues
     }
+
+    /** Transcribes with [model], once it is on the phone. Until then, the scan fails and the model downloads on Wi-Fi. */
+    private fun transcribe(file: File, area: SearchArea, duration: Long, model: SpeechModel, part: (Float) -> Unit) =
+        if (whisper.ready(model)) {
+            // The transcript is most of the scan's time: its progress moves the ring. One scan runs at a time.
+            whisper.transcribe(file, area.ranges(duration), model, progress = part)
+        } else {
+            fetchModel(model)
+            error("${model.label} is not on the phone yet. It downloads on Wi-Fi")
+        }
 
     private companion object {
         const val MAX_TAG = 16 shl 20

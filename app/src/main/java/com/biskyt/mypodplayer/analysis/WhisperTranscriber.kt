@@ -4,7 +4,6 @@ import android.content.Context
 import android.system.Os
 import com.biskyt.mypodplayer.core.ads.Cue
 import com.biskyt.mypodplayer.core.ads.ShortList
-import com.biskyt.mypodplayer.core.whisper.CtcModel
 import com.biskyt.mypodplayer.core.whisper.LogMel
 import com.biskyt.mypodplayer.core.whisper.OrtWhisperModel
 import com.biskyt.mypodplayer.core.whisper.QnnWhisperModel
@@ -14,6 +13,7 @@ import com.biskyt.mypodplayer.core.whisper.WhisperText
 import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.ui.clock
 import java.io.File
+import kotlinx.coroutines.CancellationException
 
 /**
  * A speech model's files on the phone, downloaded once on Wi-Fi. Only the download uses the network: the transcripts
@@ -21,7 +21,7 @@ import java.io.File
  * app.
  */
 class WhisperFiles(context: Context, val model: SpeechModel) {
-    val dir = File(context.filesDir, if (model == SpeechModel.WHISPER_BASE_EN) "whisper" else "whisper-${model.name.lowercase()}")
+    val dir = File(context.filesDir, "whisper-${model.name.lowercase()}")
 
     /**
      * A file of the model: its name, its address and its size, which a whole download must have. A zip has
@@ -30,11 +30,6 @@ class WhisperFiles(context: Context, val model: SpeechModel) {
     data class Part(val name: String, val url: String, val bytes: Long, val unpacked: Map<String, Long> = emptyMap())
 
     val parts: List<Part> = when (model) {
-        SpeechModel.WHISPER_BASE_EN -> listOf(
-            Part(ENCODER, "$HF_BASE_EN/onnx/encoder_model.onnx", 82_468_078),
-            Part(DECODER, "$HF_BASE_EN/onnx/decoder_model_merged_int8.onnx", 53_692_803),
-            Part(VOCAB, "$HF_BASE_EN/vocab.json", 999_186),
-        )
         SpeechModel.WHISPER_TINY_EN -> listOf(
             Part(ENCODER, "$HF_TINY_EN/onnx/encoder_model.onnx", 32_904_992),
             Part(DECODER, "$HF_TINY_EN/onnx/decoder_model_merged_int8.onnx", 30_718_858),
@@ -42,11 +37,6 @@ class WhisperFiles(context: Context, val model: SpeechModel) {
         )
         // Qualcomm's release v0.55.0, built with QNN 2.42: the app's QNN runtime is 2.42 too. Later releases need 2.50.
         SpeechModel.QUALCOMM_BASE -> qualcomm("whisper_base", 180_643_085, qnnFiles(1_556, 49_459_200, 4_483, 151_855_104))
-        SpeechModel.QUALCOMM_TINY -> qualcomm("whisper_tiny", 105_721_734, qnnFiles(1_136, 19_869_696, 3_163, 97_161_216))
-        SpeechModel.WAV2VEC2 -> listOf(
-            Part(CTC_MODEL, "$HF_WAV2VEC2/onnx/model_int8.onnx", 95_212_776),
-            Part(VOCAB, "$HF_WAV2VEC2/vocab.json", 358),
-        )
     }
 
     /** The four files in one of Qualcomm's zips, with their sizes. */
@@ -66,7 +56,7 @@ class WhisperFiles(context: Context, val model: SpeechModel) {
             zip,
             unpacked = unpacked,
         ),
-        // The multilingual word list of OpenAI's Whisper (the same for tiny and base).
+        // The multilingual word list of OpenAI's Whisper.
         Part(VOCAB, "https://huggingface.co/openai/whisper-base/resolve/e37978b90ca9030d5170a5c07aadb050351a65bb/vocab.json", 835_550),
     )
 
@@ -91,20 +81,15 @@ class WhisperFiles(context: Context, val model: SpeechModel) {
         const val VOCAB = "vocab.json"
         const val QNN_ENCODER = "encoder.onnx"
         const val QNN_DECODER = "decoder.onnx"
-        const val CTC_MODEL = "model_int8.onnx"
 
-        private const val HF_BASE_EN = "https://huggingface.co/onnx-community/whisper-base.en/resolve/" +
-            "51eefc0af78b103839eda9e7e4f4186acc6517fe"
         private const val HF_TINY_EN = "https://huggingface.co/onnx-community/whisper-tiny.en/resolve/" +
             "794207fec2761281fe63a23a94b7e9f53a4efbc1"
-        private const val HF_WAV2VEC2 = "https://huggingface.co/onnx-community/wav2vec2-base-960h-ONNX/resolve/" +
-            "729c1a6730fb549c20a1c73a3d3f96f11020225e"
     }
 }
 
 /**
- * Makes timed transcripts with a speech model, on the NPU where the phone has one: Whisper base.en
- * ([OrtWhisperModel]) or Qualcomm's Whisper-Base ([QnnWhisperModel]).
+ * Makes timed transcripts with a speech model: Qualcomm's Whisper-Base on the NPU ([QnnWhisperModel]), or Whisper
+ * tiny.en on the CPU ([OrtWhisperModel]).
  */
 class WhisperTranscriber(
     private val context: Context,
@@ -124,23 +109,6 @@ class WhisperTranscriber(
     private fun prepareNpu() {
         val path = (listOf(context.applicationInfo.nativeLibraryDir) + SYSTEM_DSP_FOLDERS).joinToString(";")
         runCatching { Os.setenv("ADSP_LIBRARY_PATH", path, true) }.onFailure { log("ADSP_LIBRARY_PATH could not be set: ${it.message}") }
-    }
-
-    /**
-     * True when Qualcomm's Whisper-Tiny opens on the NPU: the speech test's NPU check. Its files must be on
-     * the phone. When it does not open, [log] gets why, with the system log's QNN lines.
-     */
-    fun opensNpu(log: (String) -> Unit): Boolean {
-        val f = files.getValue(SpeechModel.QUALCOMM_TINY)
-        return try {
-            prepareNpu()
-            QnnWhisperModel(f.file(WhisperFiles.QNN_ENCODER), f.file(WhisperFiles.QNN_DECODER)).close()
-            true
-        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-            log(e.message ?: e.javaClass.simpleName)
-            logNpuLines(log)
-            false
-        }
     }
 
     /**
@@ -175,21 +143,20 @@ class WhisperTranscriber(
         val vocab = f.file(WhisperFiles.VOCAB).readText()
         val opened = try {
             when (speech) {
-                SpeechModel.WHISPER_BASE_EN, SpeechModel.WHISPER_TINY_EN -> {
+                SpeechModel.WHISPER_TINY_EN -> {
                     val cacheDir = File(context.cacheDir, "whisper").apply { mkdirs() }
                     whisper(
                         OrtWhisperModel(f.file(WhisperFiles.ENCODER), f.file(WhisperFiles.DECODER), useNpu = false, cacheDir = cacheDir),
                         vocab
                     )
                 }
-                SpeechModel.QUALCOMM_BASE, SpeechModel.QUALCOMM_TINY ->
+                SpeechModel.QUALCOMM_BASE ->
                     whisper(QnnWhisperModel(f.file(WhisperFiles.QNN_ENCODER), f.file(WhisperFiles.QNN_DECODER)), vocab)
-                SpeechModel.WAV2VEC2 -> CtcModel(f.file(WhisperFiles.CTC_MODEL), vocab).let { m -> Opened("CPU", m, m::transcribe) }
             }
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             log("${speech.label} did not start: ${e.message ?: e.javaClass.simpleName}")
             logNpuLines(log)
-            throw e
+            throw if (speech.onNpu) NpuNotStarted(e) else e
         }
         log("${speech.label} is ready on the ${opened.engine} after ${seconds(opening)}")
         return opened
@@ -215,6 +182,8 @@ class WhisperTranscriber(
         return opened.model.use {
             val total = ranges.sumOf { it.last - it.first }.coerceAtLeast(1)
             var done = 0L
+            // A window of the transcript is done.
+            var worked = false
             val cues = ranges.flatMap { pieces(it) }.flatMap { range ->
                 val pcm = ShortList()
                 val decoding = System.currentTimeMillis()
@@ -224,10 +193,18 @@ class WhisperTranscriber(
                 val audio = FloatArray(shorts.size) { shorts[it] / 32768f }
                 val span = range.last - range.first
                 var windowStart = System.currentTimeMillis()
-                val cues = opened.cues(audio, range.first) { part ->
-                    log("Transcript to ${clock(range.first + (span * part).toLong())} took ${seconds(windowStart)}")
-                    windowStart = System.currentTimeMillis()
-                    progress((done + span * part) / total)
+                val cues = try {
+                    opened.cues(audio, range.first) { part ->
+                        log("Transcript to ${clock(range.first + (span * part).toLong())} took ${seconds(windowStart)}")
+                        windowStart = System.currentTimeMillis()
+                        worked = true
+                        progress((done + span * part) / total)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                    // The NPU can open its model, then fail in its first window: that counts as not started.
+                    throw if (speech.onNpu && !worked) NpuNotStarted(e) else e
                 }
                 done += span
                 cues
@@ -258,3 +235,6 @@ private val ERROR_LINE = Regex("^[WE]/")
 
 /** The most system log lines that a failed NPU start adds to the scan log. */
 private const val MAX_SYSTEM_LINES = 60
+
+/** The NPU model did not start on this phone: the app then uses the CPU model. */
+class NpuNotStarted(cause: Throwable) : Exception("The NPU did not start: ${cause.message ?: cause.javaClass.simpleName}", cause)

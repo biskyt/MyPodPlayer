@@ -24,8 +24,8 @@ import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.MainActivity
 import com.biskyt.mypodplayer.PodApp
 import com.biskyt.mypodplayer.core.ads.Segment
-import com.biskyt.mypodplayer.core.ads.SegmentKind
 import com.biskyt.mypodplayer.core.ads.Segments
+import com.biskyt.mypodplayer.core.ads.Skips
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeEntity
 import com.google.common.util.concurrent.ListenableFuture
@@ -67,7 +67,10 @@ class PlaybackService : MediaSessionService() {
     private var watch: Job? = null
     private var follow: Job? = null
     private var current: EpisodeEntity? = null
-    private var skipKinds: Set<SegmentKind> = emptySet()
+
+    /** The episode's show scans for adverts: with its scan off, nothing in it is skipped. */
+    private var showScans = false
+    private var skips = Skips()
     private var backMs = 15_000L
     private var forwardMs = 30_000L
     private var bleep = true
@@ -111,6 +114,7 @@ class PlaybackService : MediaSessionService() {
                 backMs = s.skipBackSeconds * 1000L
                 forwardMs = s.skipForwardSeconds * 1000L
                 bleep = s.skipBleep
+                skips = s.skips
             }
         }
         session = MediaSession.Builder(this, SkipPlayer()).setCallback(Callback()).setSessionActivity(openApp()).build()
@@ -195,7 +199,9 @@ class PlaybackService : MediaSessionService() {
         LastPlayed.set(this, episode.id)
         c.queue.startPlaying(episode)
         val show = c.db.shows().get(episode.showId)
-        skipKinds = if (show?.ads?.find == true) show.ads.skipKinds else emptySet()
+        showScans = show?.ads?.find == true
+        // Read here too: the settings' first value can come after a headset's play starts the service.
+        skips = c.settings.current().skips
         exo.playbackParameters = exo.playbackParameters.withSpeed(show?.speed ?: c.settings.current().speed)
         // An analysis can finish while the episode plays: its parts then count at once.
         follow = scope.launch { c.db.episodes().observe(episode.id).collect { e -> if (e != null && e.id == current?.id) current = e } }
@@ -209,7 +215,7 @@ class PlaybackService : MediaSessionService() {
             val episode = current ?: continue
             if (++ticks % SAVE_EVERY == 0) savePlace()
             val position = exo.currentPosition
-            val segment = Segments.skipAt(episode.segments, position, skipKinds)
+            val segment = if (showScans) Segments.skipAt(episode.segments, position, skips.kinds) else null
             if (segment != null && allowed.add(segment)) {
                 exo.seekTo(segment.endMs)
                 if (bleep) SkipSound.play()
