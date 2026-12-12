@@ -104,11 +104,11 @@ object Repeats {
         }
         var len = 2
         while (len <= n) {
-            val angle = -2 * Math.PI / len
+            val step = n / len
             for (i in 0 until n step len) {
                 for (k in 0 until len / 2) {
-                    val c = cos(angle * k).toFloat()
-                    val s = sin(angle * k).toFloat()
+                    val c = COS[k * step]
+                    val s = SIN[k * step]
                     val a = i + k
                     val b = a + len / 2
                     val tr = re[b] * c - im[b] * s
@@ -123,6 +123,8 @@ object Repeats {
         }
     }
 
+    private val COS = FloatArray(FFT / 2) { cos(-2 * Math.PI * it / FFT).toFloat() }
+    private val SIN = FloatArray(FFT / 2) { sin(-2 * Math.PI * it / FFT).toFloat() }
     private const val RATE = 8000
     private const val FFT = 2048
     private const val HOP = 256

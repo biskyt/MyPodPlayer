@@ -183,7 +183,7 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
         }
     }
 
-    /** The ways to set QNN up: each opens Qualcomm's Whisper-Tiny. Gives the first that opens the NPU, else the first. */
+    /** The ways to set QNN up: each opens Qualcomm's Whisper-Tiny. Gives C when it opens the NPU. */
     private fun npuCheck(): Setup {
         section("NPU check")
         if (!downloads.ready(Model.QUALCOMM_TINY)) return Setup.ONNX_RUNTIME_PATH
@@ -198,7 +198,8 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
                 .isSuccess
         }
         summary += "NPU check: " + if (works.isEmpty()) "no way opened the NPU" else works.joinToString { it.label } + " opened it"
-        return works.firstOrNull() ?: Setup.ONNX_RUNTIME_PATH
+        // C sets the path itself each time. A depends on ONNX Runtime setting it, which it did only for the first session.
+        return works.firstOrNull { it == Setup.APP_PATH } ?: works.firstOrNull() ?: Setup.APP_PATH
     }
 
     private fun transcribe(model: Model, pcm: FloatArray, setup: Setup): List<Cue> {
