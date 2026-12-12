@@ -84,11 +84,24 @@ class PlayerConnection(private val context: Context) {
     }
 
     /** Plays an episode. The service takes it out of the queue. */
-    fun play(episodeId: Long) {
+    fun play(episodeId: Long, startMs: Long? = null) {
         val c = controller ?: return
-        c.setMediaItem(MediaItem.Builder().setMediaId(episodeId.toString()).build())
+        val item = MediaItem.Builder().setMediaId(episodeId.toString()).build()
+        // With no start, the service starts at the episode's saved place.
+        if (startMs == null) c.setMediaItem(item) else c.setMediaItem(item, startMs)
         c.prepare()
         c.play()
+    }
+
+    /** Plays an episode from 0:00. If it plays now, it goes back to the start. */
+    fun playFromStart(episodeId: Long) {
+        val c = controller ?: return
+        if (c.currentMediaItem?.episodeId == episodeId) {
+            seekTo(0)
+            c.play()
+        } else {
+            play(episodeId, startMs = 0)
+        }
     }
 
     fun toggle() {

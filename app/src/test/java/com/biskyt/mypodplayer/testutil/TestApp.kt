@@ -6,6 +6,8 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.PodApp
 import com.biskyt.mypodplayer.data.PodDatabase
+import com.biskyt.mypodplayer.data.Settings
+import kotlinx.coroutines.runBlocking
 
 /** The app with an in-memory database, and WorkManager's test version (work runs only when a test says so). */
 class TestApp : PodApp() {
@@ -21,6 +23,8 @@ class TestApp : PodApp() {
 
     /** Robolectric ends the app after each test: its databases close too, else Android warns of a leak. */
     override fun onTerminate() {
+        // The settings file is one for the whole test process: each test starts from the defaults.
+        runBlocking { container.settings.update { Settings() } }
         container.db.close()
         WorkManagerTestInitHelper.closeWorkDatabase()
         super.onTerminate()

@@ -48,6 +48,8 @@ fun SettingsScreen(container: AppContainer) {
     var pickTime by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf<String?>(null) }
     var report by remember { mutableStateOf<ImportReport?>(null) }
+    var defaults by remember { mutableStateOf(false) }
+    var confirmAll by remember { mutableStateOf(false) }
 
     fun update(change: (Settings) -> Settings) = scope.launch { container.settings.update(change) }
 
@@ -69,22 +71,26 @@ fun SettingsScreen(container: AppContainer) {
         if (uri != null) {
             scope.launch {
                 runCatching { OpmlFiles.export(context, container, uri) }
-                    .onSuccess { message("Your shows are saved") }
+                    .onSuccess { message("The podcasts are exported") }
                     .onFailure { message("Could not save: ${it.message}") }
             }
         }
     }
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         update { it.copy(speechOnDevice = granted) }
-        if (!granted) message("The speech engine needs this permission to read the episodes")
+        if (!granted) message("The speech engine needs this permission to make transcripts")
     }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Settings") })
         Column(Modifier.verticalScroll(rememberScrollState())) {
+            SectionTitle("Podcasts")
+            TextButton(onClick = { defaults = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Default Podcast Settings") }
+            Hint("The settings that new podcasts start with: order, queue, downloads and adverts.")
+
             SectionTitle("New episodes")
             Column(Modifier.fillMaxWidth().clickable { pickTime = true }.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Text("Check every day at", style = MaterialTheme.typography.bodyLarge)
+                Text("Check for new episodes every day at", style = MaterialTheme.typography.bodyLarge)
                 Text(s.checkTime.toString(), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
             }
             TextButton(onClick = {
@@ -94,43 +100,73 @@ fun SettingsScreen(container: AppContainer) {
             SwitchRow("Download on Wi-Fi only", s.wifiOnly) { on -> update { it.copy(wifiOnly = on) } }
             SwitchRow("Delete played downloads", s.deletePlayed) { on -> update { it.copy(deletePlayed = on) } }
 
-            SectionTitle("Finding adverts")
-            SwitchRow("Only while charging", s.analyseWhileCharging, "The checks then never use your battery.") { on ->
+            SectionTitle("Advert scans")
+            SwitchRow("Only while charging", s.analyseWhileCharging, "Scans then do not use the battery.") { on ->
                 update { it.copy(analyseWhileCharging = on) }
             }
             SwitchRow(
                 "Use the phone's speech engine",
                 s.speechOnDevice,
-                "For shows with no transcript. It runs on the phone (on its NPU where it has one), and Android asks for the microphone permission to use it. Nothing is recorded.",
+                "For podcasts with no transcript. The speech engine runs on the phone, on its NPU if it has one. Android asks for the microphone permission. The app records nothing.",
             ) { on ->
                 if (on) microphone.launch(Manifest.permission.RECORD_AUDIO) else update { it.copy(speechOnDevice = false) }
             }
 
             SectionTitle("Playback")
+            SwitchRow(
+                "Bleep when an advert is skipped",
+                s.skipBleep,
+                "A short, soft tone, so that you know that a part was skipped."
+            ) { on ->
+                update { it.copy(skipBleep = on) }
+            }
             StepperRow("Skip back", s.skipBackSeconds, 5..60, label = { "$it s" }) { v -> update { it.copy(skipBackSeconds = v) } }
             StepperRow("Skip forward", s.skipForwardSeconds, 5..120, label = {
                 "$it s"
             }) { v -> update { it.copy(skipForwardSeconds = v) } }
 
-            SectionTitle("Bring your shows")
+            SectionTitle("Import podcasts")
             TextButton(onClick = { addict.launch(arrayOf("*/*")) }, modifier = Modifier.padding(horizontal = 8.dp)) {
                 Text("From a Podcast Addict backup")
             }
             Hint(
-                "Your shows, what you played, where you stopped, and your playlist. In Podcast Addict: Settings › Backup / Restore › Backup."
+                "Imports your podcasts, played episodes, resume points and playlist. To make the backup in Podcast Addict: Settings › Backup / Restore › Backup."
             )
             TextButton(onClick = {
                 opmlIn.launch(arrayOf("*/*"))
             }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("From an OPML file") }
             TextButton(onClick = {
                 opmlOut.launch("MyPodPlayer.opml")
-            }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Save your shows as OPML") }
+            }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Export podcasts as OPML") }
 
             SectionTitle("Discover")
-            Hint("Search and top shows are for your phone's country: ${s.country}.")
+            Hint("Search and top podcasts use your phone's country: ${s.country}.")
         }
     }
 
+    if (defaults) {
+        DefaultsSheet(container, s.showDefaults, onClose = { defaults = false }, onApplyToAll = { confirmAll = true })
+    }
+    if (confirmAll) {
+        AlertDialog(
+            onDismissRequest = { confirmAll = false },
+            title = { Text("Use these settings for all your podcasts?") },
+            text = {
+                Text("The settings of each podcast change to these. Each podcast keeps its feed address and its learnt intro and outro.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmAll = false
+                    defaults = false
+                    scope.launch {
+                        container.applyDefaultsToAll()
+                        message("All your podcasts now use these settings")
+                    }
+                }) { Text("Use for all") }
+            },
+            dismissButton = { TextButton(onClick = { confirmAll = false }) { Text("Cancel") } },
+        )
+    }
     if (pickTime) {
         val state = rememberTimePickerState(s.checkTime.hour, s.checkTime.minute, is24Hour = true)
         AlertDialog(
@@ -144,7 +180,7 @@ fun SettingsScreen(container: AppContainer) {
                     scope.launch {
                         container.settings.update { it.copy(checkTime = time) }
                         container.jobs.scheduleDailyCheck(time, changed = true)
-                        message("New episodes are checked every day at $time")
+                        message("The app checks for new episodes every day at $time")
                     }
                 }) { Text("Save") }
             },
@@ -154,7 +190,7 @@ fun SettingsScreen(container: AppContainer) {
     importing?.let { now ->
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("Bringing your shows") },
+            title = { Text("Importing podcasts") },
             text = {
                 Column {
                     Text(now)
@@ -171,7 +207,7 @@ fun SettingsScreen(container: AppContainer) {
             text = {
                 Text(
                     buildString {
-                        append("${r.shows} shows added.\n")
+                        append("${count(r.shows, "podcast")} added.\n")
                         if (r.played > 0) append("${r.played} episodes marked as played.\n")
                         if (r.resumed > 0) append("${r.resumed} episodes keep their place.\n")
                         if (r.queued > 0) append("${r.queued} episodes in the queue.\n")

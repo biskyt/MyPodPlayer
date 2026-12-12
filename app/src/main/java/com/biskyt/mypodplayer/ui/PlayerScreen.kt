@@ -131,6 +131,7 @@ fun PlayerScreen(container: AppContainer, connection: PlayerConnection, onClose:
         Row(verticalAlignment = Alignment.CenterVertically) {
             SpeedButton(player.speed) { connection.setSpeed(it) }
             SleepButton(sleepAt) { connection.sleepIn(it) }
+            TextButton(onClick = { connection.seekTo(0) }) { Text("Start again") }
             TextButton(onClick = { connection.finish() }) {
                 Icon(Icons.AutoMirrored.Rounded.NavigateNext, null)
                 Text("Next")

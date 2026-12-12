@@ -9,7 +9,9 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.WorkQuery
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.biskyt.mypodplayer.PodApp
@@ -20,6 +22,7 @@ import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.get
+import com.biskyt.mypodplayer.data.getAudio
 import java.io.File
 import java.io.InputStream
 import java.time.ZoneId
@@ -50,13 +53,24 @@ class Jobs(private val context: Context) {
 
     fun cancelDownload(episodeId: Long) = work.cancelUniqueWork("download-$episodeId")
 
-    fun analyse(episodeId: Long, whileCharging: Boolean, wifiOnly: Boolean) {
+    /** The episodes, of [episodeIds], whose scan still waits or runs. One query for them all. */
+    suspend fun activeScans(episodeIds: List<Long>): Set<Long> {
+        if (episodeIds.isEmpty()) return emptySet()
+        val names = episodeIds.associateBy { scanName(it) }
+        val query = WorkQuery.Builder.fromUniqueWorkNames(names.keys.toList())
+            .addStates(listOf(WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED))
+            .build()
+        return withContext(Dispatchers.IO) { work.getWorkInfos(query).get() }.flatMap { it.tags }.mapNotNull { names[it] }.toSet()
+    }
+
+    fun analyse(episodeId: Long, whileCharging: Boolean, wifiOnly: Boolean, policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE) {
         val constraints = network(wifiOnly).setRequiresCharging(whileCharging).setRequiresBatteryNotLow(true).build()
         val request = OneTimeWorkRequestBuilder<AnalysisWorker>()
             .setConstraints(constraints)
             .setInputData(workDataOf(EPISODE to episodeId))
+            .addTag(scanName(episodeId))
             .build()
-        work.enqueueUniqueWork("analyse-$episodeId", ExistingWorkPolicy.REPLACE, request)
+        work.enqueueUniqueWork(scanName(episodeId), policy, request)
     }
 
     /**
@@ -82,6 +96,8 @@ class Jobs(private val context: Context) {
 
     companion object {
         const val EPISODE = "episode"
+
+        fun scanName(episodeId: Long) = "analyse-$episodeId"
         const val DAILY = "daily-check"
     }
 }
@@ -110,9 +126,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val part = File(dir, "${episode.id}.$ext.part")
         c.db.episodes().setDownload(id, DownloadState.RUNNING, 0, null)
         return try {
-            val agent = Http.agentFor(show.ads.plainRequests)
             val bytes = withContext(Dispatchers.IO) {
-                c.http.get(episode.audioUrl, agent = agent).use { response ->
+                c.http.getAudio(episode.audioUrl, show.ads.withoutInsertedAds).use { response ->
+                    // The compare later asks with the other request: it must know which one the host took.
+                    c.db.episodes().setRequestWithoutAds(id, response.request.header("User-Agent") == Http.libraryAgent)
                     copy(response.body!!.byteStream(), part) { done -> c.db.episodes().setDownload(id, DownloadState.RUNNING, done, null) }
                 }
             }
@@ -139,7 +156,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
      */
     private suspend fun copy(input: InputStream, file: File, progress: suspend (Long) -> Unit): Long {
         var done = 0L
-        var lastSaved = System.currentTimeMillis()
+        val throttle = Throttle(PROGRESS_MS)
         file.outputStream().buffered().use { out ->
             input.use {
                 val buf = ByteArray(64 * 1024)
@@ -147,11 +164,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 while (n >= 0) {
                     out.write(buf, 0, n)
                     done += n
-                    val now = System.currentTimeMillis()
-                    if (now - lastSaved > PROGRESS_MS) {
-                        lastSaved = now
-                        progress(done)
-                    }
+                    if (throttle.due()) progress(done)
                     n = it.read(buf)
                 }
             }
@@ -160,7 +173,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private companion object {
-        const val PROGRESS_MS = 1_000L
         const val TAG = "DownloadWorker"
     }
 }
@@ -175,7 +187,15 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (episode.download != DownloadState.DONE) return Result.failure()
         c.db.episodes().setAnalysis(id, AnalysisState.RUNNING, null)
         return try {
-            val outcome = c.analyzer.analyse(episode, show)
+            val throttle = Throttle(PROGRESS_MS)
+            var lastStep = ""
+            val outcome = c.analyzer.analyse(episode, show) { step, done ->
+                // Each save makes the lists read again: at most once a second, and always at a new step.
+                if (throttle.due(force = step != lastStep)) {
+                    lastStep = step
+                    c.db.episodes().setAnalysisProgress(id, step, done)
+                }
+            }
             // Segments that the user marked stay, merged with the found ones.
             val kept = episode.segments.filter { it.source == SegmentSource.USER }
             c.db.episodes().setSegments(id, Segments.merge(outcome.segments + kept), outcome.notes.joinToString("\n").ifEmpty { null })
@@ -203,5 +223,20 @@ internal fun extension(url: String, mimeType: String?): String {
         "mp4" in mimeType || "m4a" in mimeType || "aac" in mimeType -> "m4a"
         "ogg" in mimeType || "opus" in mimeType -> "ogg"
         else -> "mp3"
+    }
+}
+
+/** Progress is saved at most this often: each save makes the lists read the database again. */
+private const val PROGRESS_MS = 1_000L
+
+/** Says when [everyMs] has passed since the last time that it said yes. */
+private class Throttle(private val everyMs: Long) {
+    private var last = 0L
+
+    fun due(force: Boolean = false): Boolean {
+        val now = System.currentTimeMillis()
+        if (!force && now - last <= everyMs) return false
+        last = now
+        return true
     }
 }

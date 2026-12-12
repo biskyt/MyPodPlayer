@@ -43,30 +43,43 @@ class Analyzer(
 ) {
     data class Outcome(val segments: List<Segment>, val notes: List<String>)
 
-    suspend fun analyse(episode: EpisodeEntity, show: ShowEntity): Outcome = withContext(Dispatchers.Default) {
-        val file = File(episode.filePath ?: error("Not downloaded"))
-        val duration = AudioDecoder.durationMs(file) ?: episode.durationMs ?: error("Length not known")
-        db.episodes().setDuration(episode.id, duration)
-        val settings = show.ads
-        val area = settings.searchArea
-        val found = mutableListOf<Segment>()
-        val notes = mutableListOf<String>()
-        suspend fun step(name: String, block: suspend () -> List<Segment>) {
-            coroutineContext.ensureActive()
-            runCatching { block() }
-                .onSuccess { found += it }
-                .onFailure {
+    /**
+     * Runs the finders. [progress] gets each step's name and how far the whole check is, from 0 to 1. The outcome's
+     * notes give the time of each step, and why a step failed.
+     */
+    suspend fun analyse(episode: EpisodeEntity, show: ShowEntity, progress: suspend (String, Float) -> Unit = { _, _ -> }): Outcome =
+        withContext(Dispatchers.Default) {
+            val file = File(episode.filePath ?: error("Not downloaded"))
+            val duration = AudioDecoder.durationMs(file) ?: episode.durationMs ?: error("Length not known")
+            db.episodes().setDuration(episode.id, duration)
+            val settings = show.ads
+            val area = settings.searchArea
+            val found = mutableListOf<Segment>()
+            val notes = mutableListOf<String>()
+            val steps = listOfNotNull(
+                "Reading chapters" to suspend { chapters(episode, file, duration) },
+                if (settings.compare) "Comparing" to suspend { compare(episode, file, duration, settings) } else null,
+                if (settings.introOutro) "Finding the intro and outro" to suspend { repeated(episode, show, file, duration) } else null,
+                if (settings.transcribe) "Reading transcript" to suspend { words(episode, file, area, duration) } else null,
+            )
+            steps.forEachIndexed { i, (name, block) ->
+                coroutineContext.ensureActive()
+                progress(name, i.toFloat() / steps.size)
+                val start = System.currentTimeMillis()
+                val result = runCatching { block() }
+                val seconds = "%.1f s".format((System.currentTimeMillis() - start) / 1000.0)
+                result.onSuccess {
+                    found += it
+                    notes += "$name: ${it.size} found, $seconds"
+                }.onFailure {
                     // A stop from WorkManager ends the whole analysis, not only this step.
                     if (it is CancellationException) throw it
-                    notes += "$name: ${it.message ?: it.javaClass.simpleName}"
+                    notes += "$name: failed after $seconds: ${it.message ?: it.javaClass.simpleName}"
                 }
+            }
+            progress("Done", 1f)
+            Outcome(Segments.merge(found.filter { area.contains(it, duration) }), notes)
         }
-        step("Chapters") { chapters(episode, file, duration) }
-        if (settings.compare) step("Compare") { compare(episode, file, duration, settings) }
-        if (settings.introOutro) step("Intro and outro") { repeated(episode, show, file, duration) }
-        if (settings.transcribe) step("Words") { words(episode, file, area, duration) }
-        Outcome(Segments.merge(found.filter { area.contains(it, duration) }), notes)
-    }
 
     private suspend fun chapters(episode: EpisodeEntity, file: File, duration: Long): List<Segment> {
         val fromFeed = episode.chaptersUrl?.let { url -> withContext(Dispatchers.IO) { Chapters.parseJson(http.text(url)) } }.orEmpty()
@@ -92,7 +105,7 @@ class Analyzer(
      * them cannot be decoded.
      */
     private suspend fun compare(episode: EpisodeEntity, file: File, duration: Long, settings: AdSettings): List<Segment> {
-        val agent = Http.otherAgent(settings.plainRequests)
+        val agent = Http.otherAgent(episode.requestWithoutAds)
         val isMp3 = episode.mimeType?.contains("mpeg") == true || file.name.endsWith(".mp3")
         if (!isMp3) return compareWhole(episode, file, agent)
         val first = withContext(Dispatchers.IO) { file.inputStream().buffered().use(Mp3Frames::read) }
@@ -183,7 +196,7 @@ class Analyzer(
                 speech.transcribe(pcm.toArray(), range.first)
             }
         } else {
-            error("No transcript in the feed, and the phone's speech engine is off or not available")
+            error("The feed has no transcript, and the speech engine is off or not available")
         }
         return SponsorFinder.find(cues)
     }

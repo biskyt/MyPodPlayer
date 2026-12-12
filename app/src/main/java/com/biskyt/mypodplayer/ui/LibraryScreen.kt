@@ -42,9 +42,9 @@ import com.biskyt.mypodplayer.core.queue.QueueMode
 fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> Unit) {
     val shows by remember { container.db.shows().observeSubscribed() }.collectAsState(initial = null)
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Your shows") }) },
+        topBar = { TopAppBar(title = { Text("Your podcasts") }) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = onAdd, icon = { Icon(Icons.Rounded.Add, null) }, text = { Text("Add shows") })
+            ExtendedFloatingActionButton(onClick = onAdd, icon = { Icon(Icons.Rounded.Add, null) }, text = { Text("Add podcasts") })
         },
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
     ) { padding ->
@@ -56,9 +56,9 @@ fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> 
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Icon(Icons.Rounded.LibraryMusic, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
-                Text("No shows yet", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
+                Text("No podcasts yet", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
                 Text(
-                    "Search for shows, or bring your shows and what you played from Podcast Addict in Settings.",
+                    "Search for podcasts. Or import your podcasts from Podcast Addict in Settings.",
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
@@ -82,7 +82,7 @@ fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> 
                         val badge = when (show.queueMode) {
                             QueueMode.NEXT -> "Next"
                             QueueMode.EARLY -> "#${show.queuePosition}"
-                            QueueMode.OFF -> "Manual"
+                            QueueMode.OFF -> "Off"
                             QueueMode.ROTATION -> null
                         }
                         if (badge != null) {
@@ -107,7 +107,7 @@ fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> 
                         modifier = Modifier.padding(top = 6.dp),
                     )
                     if (show.checkError != null) {
-                        Text("Check failed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                        Text("Feed update failed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                     }
                 }
             }

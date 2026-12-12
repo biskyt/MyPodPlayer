@@ -1,5 +1,7 @@
 package com.biskyt.mypodplayer.data
 
+import com.biskyt.mypodplayer.core.queue.CatchUp
+import com.biskyt.mypodplayer.core.queue.PlayOrder
 import com.biskyt.mypodplayer.core.queue.QueueItem
 import com.biskyt.mypodplayer.core.queue.QueuePlanner
 import com.biskyt.mypodplayer.core.queue.ShowRule
@@ -13,8 +15,9 @@ import kotlinx.coroutines.sync.withLock
 class QueueRepository(private val db: PodDatabase) {
     private val lock = Mutex()
 
-    /** The show of the episode that plays now, so that a new episode of it does not go straight after it. */
-    @Volatile private var nowPlayingShow: Long? = null
+    /** The episode that plays now, so that a new episode of its show does not go straight after it. */
+    @Volatile private var nowPlaying: QueueItem? = null
+    private val nowPlayingShow get() = nowPlaying?.showId
 
     val rows = db.episodes().observeQueue()
 
@@ -30,7 +33,7 @@ class QueueRepository(private val db: PodDatabase) {
      * queue if it is not finished, so that it is not lost.
      */
     suspend fun startPlaying(episode: EpisodeEntity, previous: EpisodeEntity?) {
-        nowPlayingShow = episode.showId
+        nowPlaying = QueueItem(episode.id, episode.showId)
         edit { q ->
             val rest = q.filterNot { it.episodeId == episode.id }
             if (previous == null || previous.id == episode.id || previous.played) {
@@ -42,17 +45,40 @@ class QueueRepository(private val db: PodDatabase) {
     }
 
     fun stoppedPlaying() {
-        nowPlayingShow = null
+        nowPlaying = null
     }
 
-    /** Adds new episodes from the feeds, by their shows' rules. Episodes that are played are not added. */
-    suspend fun addNew(episodes: List<EpisodeEntity>) = lock.withLock {
-        val result = QueuePlanner.insertAll(
-            db.queue().items(),
-            episodes.filterNot { it.played }.map { QueueItem(it.id, it.showId) },
-            rules(),
-            nowPlayingShow,
+    /**
+     * Adds new episodes from the feeds, by their shows' rules. Played episodes are not added. A show that plays oldest
+     * first gets its next unplayed episodes in place of its new ones ([catchUp]).
+     */
+    suspend fun addNew(episodes: List<EpisodeEntity>) {
+        val shows = episodes.map { it.showId }.distinct().mapNotNull { db.shows().get(it) }
+        val oldestFirst = shows.filter { it.playOrder == PlayOrder.OLDEST_FIRST }
+        val oldestIds = oldestFirst.map { it.id }.toSet()
+        insert(episodes.filterNot { it.played || it.showId in oldestIds }.map { QueueItem(it.id, it.showId) })
+        catchUp(oldestFirst)
+    }
+
+    /** Tops up the queue of each show that plays oldest first with its oldest unplayed episodes. */
+    suspend fun catchUp(shows: List<ShowEntity>) {
+        val catchingUp = shows.filter { it.subscribed && it.playOrder == PlayOrder.OLDEST_FIRST }
+        if (catchingUp.isEmpty()) return
+        val queued = ids().toSet()
+        val episodes = db.episodes().briefs(catchingUp.map { it.id }).groupBy { it.showId }
+        insert(
+            catchingUp.flatMap { show ->
+                val briefs = episodes[show.id].orEmpty()
+                CatchUp.toQueue(briefs.map { it.forCatchUp() }, queued, nowPlaying?.episodeId, CatchUp.want(show.rule))
+                    .map { QueueItem(it, show.id) }
+            },
         )
+    }
+
+    /** Puts episodes in by their shows' rules. */
+    private suspend fun insert(items: List<QueueItem>) = lock.withLock {
+        if (items.isEmpty()) return@withLock
+        val result = QueuePlanner.insertAll(db.queue().items(), items, rules(), nowPlayingShow)
         if (result.added || result.removed.isNotEmpty()) db.queue().replace(result.queue.map { it.episodeId })
     }
 
@@ -66,8 +92,8 @@ class QueueRepository(private val db: PodDatabase) {
             QueueItem(episode.id, episode.showId)
     }
 
-    /** Adds an episode by its show's rule, as if the feed had just brought it. */
-    suspend fun addByRule(episode: EpisodeEntity) = addNew(listOf(episode.copy(played = false)))
+    /** Adds an episode by its show's rule, as if the feed had just brought it. The user chose it, so its order does not matter. */
+    suspend fun addByRule(episode: EpisodeEntity) = insert(listOf(QueueItem(episode.id, episode.showId)))
 
     suspend fun remove(episodeId: Long) = edit { q -> q.filterNot { it.episodeId == episodeId } }
 

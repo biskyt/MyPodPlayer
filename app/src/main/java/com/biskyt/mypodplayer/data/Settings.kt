@@ -14,6 +14,7 @@ import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
 
 /** The app's own settings. Each show's settings are in its database row. */
 data class Settings(
@@ -29,11 +30,16 @@ data class Settings(
     val speechOnDevice: Boolean = false,
     /** The country for Discover's search and chart. */
     val country: String = Locale.getDefault().country.ifEmpty { "GB" },
+    val showDefaults: ShowDefaults = ShowDefaults(),
+    /** A short, soft tone when the player skips an advert or another part (the owner, 2026-12-12). */
+    val skipBleep: Boolean = true,
 )
 
 private val Context.store: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
 class SettingsRepository(private val context: Context) {
+    private val json = Json { ignoreUnknownKeys = true }
+
     private object Keys {
         val hour = intPreferencesKey("check_hour")
         val minute = intPreferencesKey("check_minute")
@@ -45,6 +51,8 @@ class SettingsRepository(private val context: Context) {
         val speed = floatPreferencesKey("speed")
         val speech = booleanPreferencesKey("speech_on_device")
         val country = stringPreferencesKey("country")
+        val showDefaults = stringPreferencesKey("show_defaults")
+        val skipBleep = booleanPreferencesKey("skip_bleep")
     }
 
     val settings: Flow<Settings> = context.store.data.map(::read)
@@ -61,6 +69,9 @@ class SettingsRepository(private val context: Context) {
             speed = p[Keys.speed] ?: d.speed,
             speechOnDevice = p[Keys.speech] ?: d.speechOnDevice,
             country = p[Keys.country] ?: d.country,
+            skipBleep = p[Keys.skipBleep] ?: d.skipBleep,
+            showDefaults =
+            p[Keys.showDefaults]?.let { runCatching { json.decodeFromString<ShowDefaults>(it) }.getOrNull() } ?: d.showDefaults,
         )
     }
 
@@ -79,6 +90,8 @@ class SettingsRepository(private val context: Context) {
             p[Keys.speed] = new.speed
             p[Keys.speech] = new.speechOnDevice
             p[Keys.country] = new.country
+            p[Keys.showDefaults] = json.encodeToString(new.showDefaults)
+            p[Keys.skipBleep] = new.skipBleep
         }
     }
 }

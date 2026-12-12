@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -33,6 +35,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -44,12 +47,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import com.biskyt.mypodplayer.AppContainer
+import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeEntity
 import com.biskyt.mypodplayer.data.EpisodeRow
@@ -60,15 +65,18 @@ import kotlinx.coroutines.launch
 
 enum class Tab(val label: String, val icon: ImageVector) {
     QUEUE("Up next", Icons.AutoMirrored.Rounded.QueueMusic),
-    LIBRARY("Shows", Icons.Rounded.GridView),
+    LIBRARY("Podcasts", Icons.Rounded.GridView),
     DISCOVER("Discover", Icons.Rounded.Explore),
     DOWNLOADS("Downloads", Icons.Rounded.Download),
     SETTINGS("Settings", Icons.Rounded.Settings),
 }
 
 /**
- * The app's frame. A phone (or the Fold's cover screen) has tabs at the bottom and a mini player over them. A wide
- * screen (the open Fold) has a rail at the side, and from 840 dp the full player stays beside the lists.
+ * The app's frame.
+ * - A phone (the Fold's cover screen, about 377 dp) has tabs at the bottom and a mini player over them.
+ * - From [RAIL_DP], the tabs are a rail at the side.
+ * - From [TWO_PANES_DP] (the open Fold, about 794 dp upright), the screen has two panes: Up next and Downloads with the
+ *   player beside them, and Shows with the open show beside the grid.
  */
 @Composable
 fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
@@ -78,9 +86,10 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value.toInt() }
-    val wide = width >= 600
-    val playerBeside = width >= 840
+    val wide = width >= RAIL_DP
+    val twoPanes = width >= TWO_PANES_DP
     val playingId by connection.playingId.collectAsState()
+    val playerBeside = playerBeside(twoPanes, tab, showId, playingId)
 
     val message: (String) -> Unit = { text -> scope.launch { snackbar.showSnackbar(text) } }
     LaunchedEffect(Unit) {
@@ -100,7 +109,12 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
             else -> tab = Tab.QUEUE
         }
     }
-    val actions = rememberEpisodeActions(container, connection, message) { showId = it }
+    var about by remember { mutableStateOf<EpisodeRow?>(null) }
+    val actions = rememberEpisodeActions(container, connection, message, about = { about = it }) { id ->
+        showId = id
+        // In two panes, a show opens beside the grid of shows.
+        if (twoPanes) tab = Tab.LIBRARY
+    }
 
     CompositionLocalProvider(LocalMessage provides message) {
         Scaffold(
@@ -127,24 +141,13 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
                 }
                 Column(Modifier.weight(1f)) {
                     Box(Modifier.weight(1f)) {
-                        val id = showId
-                        if (id != null) {
-                            ShowScreen(container, connection, id, actions) { showId = null }
-                        } else {
-                            when (tab) {
-                                Tab.QUEUE -> QueueScreen(container, connection, actions)
-                                Tab.LIBRARY -> LibraryScreen(container, onShow = { showId = it }, onAdd = { tab = Tab.DISCOVER })
-                                Tab.DISCOVER -> DiscoverScreen(container)
-                                Tab.DOWNLOADS -> DownloadsScreen(container, connection, actions)
-                                Tab.SETTINGS -> SettingsScreen(container)
-                            }
-                        }
+                        TabContent(container, connection, tab, showId, twoPanes, actions, onShow = { showId = it }, onTab = { tab = it })
                     }
                     if (wide && !playerBeside && !playerOpen) MiniPlayer(container, connection) { playerOpen = true }
                 }
-                if (playerBeside && playingId != null) {
+                if (playerBeside) {
                     VerticalDivider()
-                    Box(Modifier.width((width * 0.4f).dp.coerceAtMost(480.dp)).fillMaxHeight()) {
+                    Box(Modifier.width((width * 0.42f).dp.coerceAtMost(520.dp)).fillMaxHeight()) {
                         PlayerScreen(container, connection, onClose = null)
                     }
                 }
@@ -161,7 +164,84 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
                 }
             }
         }
+        about?.let { row -> AboutCheck(row) { about = null } }
     }
+}
+
+/** From this width (dp), the tabs are a rail at the side. */
+const val RAIL_DP = 600
+
+/** From this width (dp), the screen has two panes. The open Fold 6 is about 794 dp wide upright. */
+const val TWO_PANES_DP = 700
+
+/** The widest that a page of settings or text gets (dp), so that lines stay easy to read. */
+const val READABLE_DP = 720
+
+/** The tab's screen. In two panes, Shows has the open show beside the grid. */
+@Composable
+private fun TabContent(
+    container: AppContainer,
+    connection: PlayerConnection,
+    tab: Tab,
+    showId: Long?,
+    twoPanes: Boolean,
+    actions: (EpisodeRow) -> List<EpisodeAction>,
+    onShow: (Long?) -> Unit,
+    onTab: (Tab) -> Unit,
+) {
+    when {
+        twoPanes && tab == Tab.LIBRARY -> Row {
+            Box(Modifier.weight(0.42f)) {
+                LibraryScreen(container, onShow = onShow, onAdd = { onTab(Tab.DISCOVER) })
+            }
+            VerticalDivider()
+            Box(Modifier.weight(0.58f)) {
+                if (showId != null) {
+                    ShowScreen(container, connection, showId, actions) { onShow(null) }
+                } else {
+                    EmptyPane("Choose a podcast to see its episodes")
+                }
+            }
+        }
+        showId != null -> ShowScreen(container, connection, showId, actions) { onShow(null) }
+        tab == Tab.QUEUE -> QueueScreen(container, connection, actions)
+        tab == Tab.LIBRARY -> LibraryScreen(container, onShow = onShow, onAdd = { onTab(Tab.DISCOVER) })
+        tab == Tab.DISCOVER -> DiscoverScreen(container)
+        tab == Tab.DOWNLOADS -> DownloadsScreen(container, connection, actions)
+        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = READABLE_DP.dp)) { SettingsScreen(container) }
+        }
+    }
+}
+
+/** In two panes, Up next and Downloads have the full player beside them, once something plays. */
+private fun playerBeside(twoPanes: Boolean, tab: Tab, showId: Long?, playingId: Long?) =
+    twoPanes && (tab == Tab.QUEUE || tab == Tab.DOWNLOADS) && showId == null && playingId != null
+
+/** A message in an empty pane. */
+@Composable
+private fun EmptyPane(text: String) {
+    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+        Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** What the last check of an episode did: each step's time, and why a step failed. */
+@Composable
+private fun AboutCheck(row: EpisodeRow, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("The last scan") },
+        text = {
+            Text(
+                buildString {
+                    append("${count(row.segments.size, "part")} to skip.\n\n")
+                    append(row.analysisNote ?: "No notes.")
+                },
+            )
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("OK") } },
+    )
 }
 
 @Composable
@@ -192,6 +272,7 @@ private fun rememberEpisodeActions(
     container: AppContainer,
     connection: PlayerConnection,
     message: (String) -> Unit,
+    about: (EpisodeRow) -> Unit,
     openShow: (Long) -> Unit,
 ): (EpisodeRow) -> List<EpisodeAction> {
     val scope = rememberCoroutineScope()
@@ -202,21 +283,26 @@ private fun rememberEpisodeActions(
                 scope.launch { container.db.episodes().get(row.id)?.let { block(it) } }
             }
             buildList {
+                if (row.positionMs > 0 && !row.played) {
+                    add(
+                        EpisodeAction("Play from the start") { connection.playFromStart(row.id) }
+                    )
+                }
                 add(withEpisode("Play next") { container.queue.playNext(it) })
-                add(withEpisode("Add in turn") { container.queue.addByRule(it) })
+                add(withEpisode("Add to the rotation") { container.queue.addByRule(it) })
                 add(withEpisode("Add to the end") { container.queue.playLast(it) })
                 add(EpisodeAction("Remove from the queue") { scope.launch { container.queue.remove(row.id) } })
-                if (row.download == DownloadState.NONE || row.download == DownloadState.FAILED) {
-                    add(withEpisode("Download") { container.download(listOf(it)) })
+                if (row.download in listOf(DownloadState.NONE, DownloadState.FAILED, DownloadState.REMOVED)) {
+                    add(EpisodeAction("Download") { scope.launch { container.download(listOf(row.id)) } })
                 } else {
-                    add(EpisodeAction("Delete the download") { scope.launch { container.deleteDownload(row.id) } })
+                    add(EpisodeAction("Delete the download") { scope.launch { container.deleteDownload(row.id, byUser = true) } })
                 }
                 if (row.download == DownloadState.DONE) {
                     add(
-                        EpisodeAction("Find parts to skip now") {
+                        EpisodeAction("Scan for adverts now") {
                             scope.launch {
                                 container.analyse(row.id)
-                                message("The check starts when the phone's conditions allow it")
+                                message("The scan starts when the phone is ready, for example when it charges")
                             }
                         }
                     )
@@ -226,6 +312,9 @@ private fun rememberEpisodeActions(
                         scope.launch { container.markPlayed(row.id, !row.played) }
                     }
                 )
+                if (row.analysis == AnalysisState.DONE || row.analysis == AnalysisState.FAILED) {
+                    add(EpisodeAction("About the last scan") { about(row) })
+                }
                 add(EpisodeAction("Go to the show") { openShow(row.showId) })
             }
         }

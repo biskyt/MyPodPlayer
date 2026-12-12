@@ -5,6 +5,9 @@ import com.biskyt.mypodplayer.core.feed.Feed
 import com.biskyt.mypodplayer.core.feed.FeedEpisode
 import com.biskyt.mypodplayer.core.feed.FeedParser
 import com.biskyt.mypodplayer.core.feed.NewEpisodes
+import com.biskyt.mypodplayer.core.queue.CatchUp
+import com.biskyt.mypodplayer.core.queue.CatchUpEpisode
+import com.biskyt.mypodplayer.core.queue.PlayOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -19,7 +22,9 @@ class FeedRepository(
     private val db: PodDatabase,
     private val http: OkHttpClient,
     private val queue: QueueRepository,
-    private val onNewDownloads: suspend (List<EpisodeEntity>) -> Unit,
+    private val defaults: suspend () -> ShowDefaults,
+    /** The queue of these shows changed: their downloads can need a top-up. */
+    private val onQueued: suspend (Set<Long>) -> Unit,
 ) {
     suspend fun fetch(url: String): Feed = withContext(Dispatchers.IO) {
         http.get(url).use { response ->
@@ -38,18 +43,24 @@ class FeedRepository(
             return old.id
         }
         val feed = fetch(url)
-        val show = ShowEntity(
-            feedUrl = url,
-            title = feed.title.ifBlank { url },
-            author = feed.author,
-            description = feed.description,
-            imageUrl = feed.imageUrl,
-            link = feed.link,
-            checkedAt = System.currentTimeMillis(),
+        val show = defaults().applyTo(
+            ShowEntity(
+                feedUrl = url,
+                title = feed.title.ifBlank { url },
+                author = feed.author,
+                description = feed.description,
+                imageUrl = feed.imageUrl,
+                link = feed.link,
+                checkedAt = System.currentTimeMillis(),
+            ),
         )
         val id = db.shows().insert(show)
         val episodes = insert(id, feed.episodes)
-        if (addNewest) add(listOfNotNull(episodes.maxByOrNull { it.publishedAt }))
+        // Without its newest episode (an import), the caller tops up the downloads once the played marks are in.
+        if (addNewest) {
+            queueFirst(show.copy(id = id), episodes)
+            onQueued(setOf(id))
+        }
         return id
     }
 
@@ -61,7 +72,9 @@ class FeedRepository(
         val feed = fetch(url)
         val show = db.shows().get(showId)?.copy(feedUrl = url.trim()) ?: return
         db.shows().update(show)
-        add(save(showId, feed))
+        val news = save(showId, feed)
+        queue.addNew(news.sortedBy { it.publishedAt })
+        onQueued(setOf(showId))
     }
 
     /** Takes the show out. Its downloads are for the caller to delete first. */
@@ -89,17 +102,31 @@ class FeedRepository(
                 }
             }.awaitAll().flatten()
         }
-        add(news)
+        // The caller tops up every show's downloads after the check.
+        queue.addNew(news.sortedBy { it.publishedAt })
         return news.size
     }
 
-    /** Queues new episodes, oldest first, and downloads those of shows that download by themselves. */
-    private suspend fun add(news: List<EpisodeEntity>) {
-        if (news.isEmpty()) return
-        val ordered = news.sortedBy { it.publishedAt }
-        queue.addNew(ordered)
-        val downloads = ordered.map { it.showId }.distinct().filter { db.shows().get(it)?.autoDownload == true }.toSet()
-        onNewDownloads(ordered.filter { it.showId in downloads })
+    /** Puts the show's first episode in its order into the queue: the newest, or the oldest unplayed to catch up. */
+    private suspend fun queueFirst(show: ShowEntity, episodes: List<EpisodeEntity>) {
+        if (show.playOrder == PlayOrder.OLDEST_FIRST) {
+            queue.catchUp(listOf(show))
+        } else {
+            val newest = CatchUp.newest(episodes.map { CatchUpEpisode(it.id, it.publishedAt, it.played) })
+            queue.addNew(episodes.filter { it.id == newest })
+        }
+    }
+
+    /**
+     * Sets the order in which a show's episodes go into the queue. Its queued episodes are taken out, and the first in
+     * the new order goes in: the oldest unplayed one, or the newest.
+     */
+    suspend fun setPlayOrder(showId: Long, order: PlayOrder, notify: Boolean = true) {
+        val show = db.shows().get(showId)?.copy(playOrder = order) ?: return
+        db.shows().update(show)
+        queue.removeShow(showId)
+        queueFirst(show, db.episodes().forShow(showId))
+        if (notify) onQueued(setOf(showId))
     }
 
     /**

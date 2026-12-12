@@ -42,3 +42,27 @@ class QueueAndFilesTest {
         assertEquals(false, Settings().speechOnDevice)
     }
 }
+
+class ShowDefaultsTest {
+    @org.junit.Test
+    fun theDefaultsCarryEverySetting() {
+        // A show that differs from the defaults in each setting: the defaults made from it give it back.
+        val show = ShowEntity(
+            feedUrl = "https://a.example/rss",
+            title = "A",
+            playOrder = com.biskyt.mypodplayer.core.queue.PlayOrder.OLDEST_FIRST,
+            queueMode = com.biskyt.mypodplayer.core.queue.QueueMode.EARLY,
+            queuePosition = 5,
+            maxInQueue = 2,
+            replaceOlder = true,
+            autoDownload = false,
+            keepDownloads = 7,
+            speed = 1.5f,
+            ads = com.biskyt.mypodplayer.core.ads.AdSettings(find = true, withoutInsertedAds = false, skipSponsors = true),
+        )
+        // The same subscription time: each takes the clock's time, which can move between the two.
+        val plain = ShowEntity(feedUrl = show.feedUrl, title = show.title, subscribedAt = show.subscribedAt)
+        org.junit.Assert.assertEquals(show, ShowDefaults.of(show).applyTo(plain))
+        org.junit.Assert.assertEquals(ShowDefaults(), ShowDefaults.of(plain))
+    }
+}

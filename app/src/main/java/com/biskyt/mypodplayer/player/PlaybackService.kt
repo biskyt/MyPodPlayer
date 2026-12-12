@@ -64,6 +64,7 @@ class PlaybackService : MediaSessionService() {
     private var skipKinds: Set<SegmentKind> = emptySet()
     private var backMs = 15_000L
     private var forwardMs = 30_000L
+    private var bleep = true
 
     /** A segment that the user went back into after a skip: not skipped again in this play. */
     private val allowed = mutableSetOf<Segment>()
@@ -103,6 +104,7 @@ class PlaybackService : MediaSessionService() {
             c.settings.settings.collect { s ->
                 backMs = s.skipBackSeconds * 1000L
                 forwardMs = s.skipForwardSeconds * 1000L
+                bleep = s.skipBleep
             }
         }
         session = MediaSession.Builder(this, SkipPlayer()).setCallback(Callback()).build()
@@ -151,7 +153,9 @@ class PlaybackService : MediaSessionService() {
             startIndex: Int,
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
-            mediaItems.firstNotNullOfOrNull { it.episodeId }?.let { itemFor(container, it) } ?: nothing()
+            val items = mediaItems.firstNotNullOfOrNull { it.episodeId }?.let { itemFor(container, it) } ?: nothing()
+            // A start that the screen gives (Play from the start) wins over the saved place.
+            if (startPositionMs == C.TIME_UNSET) items else MediaSession.MediaItemsWithStartPosition(items.mediaItems, 0, startPositionMs)
         }
 
         override fun onPlaybackResumption(
@@ -192,6 +196,7 @@ class PlaybackService : MediaSessionService() {
             val segment = Segments.skipAt(episode.segments, position, skipKinds)
             if (segment != null && allowed.add(segment)) {
                 exo.seekTo(segment.endMs)
+                if (bleep) SkipSound.play()
                 PlaybackEvents.skips.tryEmit(Skipped(episode.id, segment, position))
             }
         }

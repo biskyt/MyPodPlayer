@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -99,7 +101,7 @@ fun DiscoverScreen(container: AppContainer) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Search shows, or paste a feed address") },
+            placeholder = { Text("Search podcasts, or paste a feed address") },
             leadingIcon = { Icon(Icons.Rounded.Search, null) },
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear") } },
             singleLine = true,
@@ -116,9 +118,10 @@ fun DiscoverScreen(container: AppContainer) {
         if (loading) CircularProgressIndicator(Modifier.padding(24.dp).align(Alignment.CenterHorizontally))
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) }
         val shown = results ?: chart
-        LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+        // One column on a phone, two or more on a wide screen.
+        LazyVerticalGrid(columns = GridCells.Adaptive(340.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
             if (results == null && chart.isNotEmpty()) {
-                item { SectionTitle("Top shows") }
+                item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle("Top podcasts") }
             }
             items(shown, key = { it.feedUrl }) { show ->
                 FoundRow(show, show.feedUrl in subscribedUrls, show.feedUrl in adding) { subscribe(show.feedUrl, show.title) }

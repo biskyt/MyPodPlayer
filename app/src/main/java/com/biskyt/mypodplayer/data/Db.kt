@@ -1,6 +1,8 @@
 package com.biskyt.mypodplayer.data
 
 import android.content.Context
+import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -16,9 +18,13 @@ import androidx.room.Transaction
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.Update
+import androidx.room.migration.AutoMigrationSpec
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.ads.Repeated
 import com.biskyt.mypodplayer.core.ads.Segment
+import com.biskyt.mypodplayer.core.queue.CatchUpEpisode
+import com.biskyt.mypodplayer.core.queue.PlayOrder
 import com.biskyt.mypodplayer.core.queue.QueueItem
 import com.biskyt.mypodplayer.core.queue.QueueMode
 import com.biskyt.mypodplayer.core.queue.ShowRule
@@ -42,9 +48,10 @@ data class ShowEntity(
     val queuePosition: Int = 3,
     val maxInQueue: Int = 0,
     val replaceOlder: Boolean = false,
+    @ColumnInfo(defaultValue = "NEWEST_FIRST") val playOrder: PlayOrder = PlayOrder.NEWEST_FIRST,
     val autoDownload: Boolean = true,
-    /** Downloaded episodes to keep for this show. 0 means no limit. */
-    val keepDownloads: Int = 3,
+    /** The unplayed episodes to keep downloaded (`CatchUp.ready`), from 1. */
+    val keepDownloads: Int = DEFAULT_KEEP,
     val ads: AdSettings = AdSettings(),
     /** The intro and outro clips learnt for this show. */
     val clips: List<Repeated.Clip> = emptyList(),
@@ -54,7 +61,11 @@ data class ShowEntity(
     val rule get() = ShowRule(queueMode, queuePosition, maxInQueue, replaceOlder)
 }
 
-enum class DownloadState { NONE, QUEUED, RUNNING, DONE, FAILED }
+/** The episodes that a podcast keeps downloaded unless the user chooses another number. */
+const val DEFAULT_KEEP = 3
+
+/** REMOVED: the user deleted the download. The automatic downloads leave it, until the user downloads it again. */
+enum class DownloadState { NONE, QUEUED, RUNNING, DONE, FAILED, REMOVED }
 
 enum class AnalysisState { NONE, WAITING, RUNNING, DONE, FAILED }
 
@@ -91,13 +102,23 @@ data class EpisodeEntity(
     val download: DownloadState = DownloadState.NONE,
     val filePath: String? = null,
     val downloadedBytes: Long = 0,
+    /** The download used "Request without ad insertion" (the host took that request). */
+    @ColumnInfo(defaultValue = "0") val requestWithoutAds: Boolean = false,
     val analysis: AnalysisState = AnalysisState.NONE,
+    /** While a check runs: its step. After it: the time of each step, and why a step failed. */
     val analysisNote: String? = null,
+    /** While a check runs: how far it is, from 0 to 1. */
+    @ColumnInfo(defaultValue = "0") val analysisProgress: Float = 0f,
     val segments: List<Segment> = emptyList(),
 )
 
 @Entity(tableName = "queue")
 data class QueueEntry(@PrimaryKey val episodeId: Long, val position: Int)
+
+/** What the queue and the downloads need of an episode. */
+data class EpisodeBrief(val id: Long, val showId: Long, val publishedAt: Long, val played: Boolean, val download: DownloadState) {
+    fun forCatchUp() = CatchUpEpisode(id, publishedAt, played)
+}
 
 /** An episode with its show's title and art, for lists. */
 data class EpisodeRow(
@@ -113,7 +134,10 @@ data class EpisodeRow(
     val played: Boolean,
     val download: DownloadState,
     val downloadedBytes: Long,
+    val sizeBytes: Long?,
     val analysis: AnalysisState,
+    val analysisNote: String?,
+    val analysisProgress: Float,
     val segments: List<Segment>,
 ) {
     val art get() = imageUrl ?: showImageUrl
@@ -140,7 +164,7 @@ class Converters {
 
 private const val ROW = """
     SELECT e.id, e.showId, e.title, s.title AS showTitle, e.imageUrl, s.imageUrl AS showImageUrl, e.publishedAt,
-    e.durationMs, e.positionMs, e.played, e.download, e.downloadedBytes, e.analysis, e.segments
+    e.durationMs, e.positionMs, e.played, e.download, e.downloadedBytes, e.sizeBytes, e.analysis, e.analysisNote, e.analysisProgress, e.segments
     FROM episode e JOIN show s ON s.id = e.showId
 """
 
@@ -185,6 +209,13 @@ interface EpisodeDao {
     @Query("SELECT * FROM episode WHERE showId = :showId")
     suspend fun forShow(showId: Long): List<EpisodeEntity>
 
+    /** Only what the queue and the downloads need of each episode: no descriptions and no found parts. */
+    @Query("SELECT id, showId, publishedAt, played, download FROM episode WHERE showId IN (:showIds)")
+    suspend fun briefs(showIds: List<Long>): List<EpisodeBrief>
+
+    @Query("SELECT COUNT(*) FROM episode WHERE showId = :showId AND download = 'DONE'")
+    suspend fun downloadedCount(showId: Long): Int
+
     @Query("$ROW WHERE e.showId = :showId ORDER BY e.publishedAt DESC")
     fun observeRows(showId: Long): Flow<List<EpisodeRow>>
 
@@ -218,8 +249,21 @@ interface EpisodeDao {
     @Query("UPDATE episode SET download = :state, downloadedBytes = :bytes, filePath = :path WHERE id = :id")
     suspend fun setDownload(id: Long, state: DownloadState, bytes: Long, path: String?)
 
-    @Query("UPDATE episode SET analysis = :state, analysisNote = :note WHERE id = :id")
+    @Query("UPDATE episode SET requestWithoutAds = :value WHERE id = :id")
+    suspend fun setRequestWithoutAds(id: Long, value: Boolean)
+
+    @Query("UPDATE episode SET analysis = :state, analysisNote = :note, analysisProgress = 0 WHERE id = :id")
     suspend fun setAnalysis(id: Long, state: AnalysisState, note: String?)
+
+    @Query("UPDATE episode SET analysisNote = :step, analysisProgress = :progress WHERE id = :id")
+    suspend fun setAnalysisProgress(id: Long, step: String, progress: Float)
+
+    /** Episodes whose check or download Android stopped: the app starts them again. */
+    @Query("SELECT * FROM episode WHERE analysis = 'RUNNING' OR download IN ('RUNNING', 'QUEUED')")
+    suspend fun unfinished(): List<EpisodeEntity>
+
+    @Query("SELECT audioUrl FROM episode WHERE showId = :showId ORDER BY publishedAt DESC LIMIT 1")
+    suspend fun newestAudio(showId: Long): String?
 
     @Query("UPDATE episode SET segments = :segments, analysis = 'DONE', analysisNote = :note WHERE id = :id")
     suspend fun setSegments(id: Long, segments: List<Segment>, note: String?)
@@ -246,9 +290,22 @@ interface QueueDao {
     }
 }
 
-@Database(entities = [ShowEntity::class, EpisodeEntity::class, QueueEntry::class], version = 1, exportSchema = true)
+@Database(
+    entities = [ShowEntity::class, EpisodeEntity::class, QueueEntry::class],
+    version = 2,
+    exportSchema = true,
+    // 2: each show's play order (newest or oldest unplayed first), from the column's default.
+    autoMigrations = [AutoMigration(from = 1, to = 2, spec = PodDatabase.To2::class)],
+)
 @TypeConverters(Converters::class)
 abstract class PodDatabase : RoomDatabase() {
+    /** The first build's "Downloads to keep: All" (0) becomes the default: "All" would download a whole back catalogue. */
+    class To2 : AutoMigrationSpec {
+        override fun onPostMigrate(db: SupportSQLiteDatabase) {
+            db.execSQL("UPDATE show SET keepDownloads = $DEFAULT_KEEP WHERE keepDownloads <= 0")
+        }
+    }
+
     abstract fun shows(): ShowDao
 
     abstract fun episodes(): EpisodeDao

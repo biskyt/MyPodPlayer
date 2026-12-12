@@ -14,12 +14,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
@@ -48,12 +48,18 @@ import com.biskyt.mypodplayer.ui.theme.segmentColour
 /** One action in an episode's menu. */
 data class EpisodeAction(val label: String, val run: () -> Unit)
 
-/** An episode in a list: its art, show, title, length, what is left, and whether it is downloaded and checked. */
+/**
+ * An episode in a list, in two lines, so that it fits a narrow phone:
+ * - the art, the show, the title and the play button;
+ * - the date and time left, what the app is doing with it (a download or a check, with its progress), the marks of
+ *   the parts it found, and the menu.
+ */
 @Composable
 fun EpisodeCard(
     row: EpisodeRow,
     onPlay: () -> Unit,
-    actions: List<EpisodeAction>,
+    /** The menu, made when it opens: a list redraws its cards often. */
+    actions: () -> List<EpisodeAction>,
     modifier: Modifier = Modifier,
     playing: Boolean = false,
     showArt: Boolean = true,
@@ -65,59 +71,65 @@ fun EpisodeCard(
         shape = MaterialTheme.shapes.medium,
         color = if (playing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Row(
-            Modifier.clickable { menu = true }.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            leading?.invoke()
-            if (showArt) {
-                Art(row.art, 64.dp)
-                Spacer(Modifier.width(12.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    row.showTitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    row.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = if (row.played) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusIcon(row)
-                    Text(details(row), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    SkipDots(row)
+        Column(Modifier.clickable { menu = true }.padding(start = 10.dp, top = 10.dp, end = 6.dp, bottom = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                leading?.invoke()
+                if (showArt) {
+                    Art(row.art, 56.dp)
+                    Spacer(Modifier.width(12.dp))
                 }
-                val duration = row.durationMs
-                if (duration != null && row.positionMs > 0 && !row.played) {
-                    Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { (row.positionMs.toFloat() / duration).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape),
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        row.showTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        row.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (row.played) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     )
                 }
+                FilledTonalIconButton(onClick = onPlay) {
+                    Icon(if (playing) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow, "Play")
+                }
             }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    actions.forEach { action ->
-                        DropdownMenuItem(text = { Text(action.label) }, onClick = {
-                            menu = false
-                            action.run()
-                        })
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    details(row),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Status(row)
+                SkipDots(row)
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (menu) {
+                            actions().forEach { action ->
+                                DropdownMenuItem(text = { Text(action.label) }, onClick = {
+                                    menu = false
+                                    action.run()
+                                })
+                            }
+                        }
                     }
                 }
             }
-            FilledTonalIconButton(onClick = onPlay) {
-                Icon(if (playing) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow, "Play")
+            val duration = row.durationMs
+            if (duration != null && row.positionMs > 0 && !row.played) {
+                LinearProgressIndicator(
+                    progress = { (row.positionMs.toFloat() / duration).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().padding(end = 4.dp, bottom = 6.dp).height(3.dp).clip(CircleShape),
+                )
             }
         }
     }
@@ -134,30 +146,59 @@ private fun details(row: EpisodeRow): String {
     return parts.filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
+/** What the app is doing with the episode: a ring with the progress of a download or a check, or an icon. */
 @Composable
-private fun StatusIcon(row: EpisodeRow) {
-    val size = Modifier.size(16.dp)
+private fun Status(row: EpisodeRow) {
+    val small = Modifier.size(18.dp)
     when {
-        row.played -> Icon(Icons.Rounded.CheckCircle, "Played", size, tint = MaterialTheme.colorScheme.tertiary)
-        row.download == DownloadState.DONE -> Icon(Icons.Rounded.DownloadDone, "Downloaded", size, tint = MaterialTheme.colorScheme.primary)
+        row.analysis == AnalysisState.RUNNING -> Progress(row.analysisNote ?: "Scanning", row.analysisProgress)
+        row.download == DownloadState.RUNNING -> {
+            val size = row.sizeBytes?.takeIf { it > 0 }
+            Progress("Downloading", size?.let { (row.downloadedBytes.toFloat() / it).coerceIn(0f, 1f) })
+        }
+        row.download == DownloadState.QUEUED -> Progress("Waiting", null)
+        row.analysis == AnalysisState.WAITING -> Text("Scan waiting", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        row.played -> Icon(Icons.Rounded.CheckCircle, "Played", small, tint = MaterialTheme.colorScheme.tertiary)
+        row.download == DownloadState.DONE -> Icon(
+            Icons.Rounded.DownloadDone,
+            "Downloaded",
+            small,
+            tint = MaterialTheme.colorScheme.primary
+        )
         row.download == DownloadState.FAILED -> Icon(
             Icons.Rounded.ErrorOutline,
             "Download failed",
-            size,
+            small,
             tint = MaterialTheme.colorScheme.error
         )
-        row.download == DownloadState.QUEUED || row.download == DownloadState.RUNNING ->
-            Icon(Icons.Rounded.CloudDownload, "Downloading", size, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/** A coloured dot for each kind of part that the analysis found. */
+/** A small ring and a short label, such as "Comparing 40%". A null [fraction] turns the ring without end. */
+@Composable
+private fun Progress(label: String, fraction: Float?) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val ring = Modifier.size(16.dp)
+        if (fraction == null) {
+            CircularProgressIndicator(ring, strokeWidth = 2.dp)
+        } else {
+            CircularProgressIndicator(progress = { fraction }, modifier = ring, strokeWidth = 2.dp)
+        }
+        val percent = fraction?.let { " ${(it * 100).toInt()}%" }.orEmpty()
+        Text(
+            label + percent,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.secondary,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+/** A coloured dot for each kind of part that the check found. */
 @Composable
 private fun SkipDots(row: EpisodeRow) {
-    if (row.analysis == AnalysisState.RUNNING) {
-        Text("Checking…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
-        return
-    }
+    if (row.analysis == AnalysisState.RUNNING) return
     row.segments.map { it.kind }.distinct().sorted().forEach { kind ->
         Surface(color = segmentColour(kind), modifier = Modifier.size(8.dp), shape = CircleShape) {}
     }

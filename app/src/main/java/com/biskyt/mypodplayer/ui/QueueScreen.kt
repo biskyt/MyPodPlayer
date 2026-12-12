@@ -81,9 +81,9 @@ fun QueueScreen(container: AppContainer, connection: PlayerConnection, actionsFo
                 IconButton(onClick = {
                     scope.launch {
                         container.queue.tidy()
-                        message("The queue is in fair turns again")
+                        message("The queue is in rotation order again")
                     }
-                }) { Icon(Icons.Rounded.Shuffle, "Put in fair turns") }
+                }) { Icon(Icons.Rounded.Shuffle, "Sort into rotation") }
                 if (checking) {
                     CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
                 } else {
@@ -120,7 +120,7 @@ private fun Empty() {
         Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
         Text("Nothing in the queue", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
         Text(
-            "New episodes from your shows come here, in turns, so that every show gets its go.",
+            "New episodes go here in rotation. Each podcast plays once before any podcast plays again.",
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp),
@@ -169,7 +169,7 @@ private fun ReorderableQueue(
                         row = row,
                         playing = row.id == playingId,
                         onPlay = { connection.play(row.id) },
-                        actions = actionsFor(row),
+                        actions = { actionsFor(row) },
                         leading = {
                             Icon(
                                 Icons.Rounded.DragHandle,

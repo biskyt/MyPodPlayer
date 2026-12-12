@@ -1,0 +1,51 @@
+package com.biskyt.mypodplayer.core.queue
+
+/**
+ * The order in which a show's episodes go into the queue.
+ * - [NEWEST_FIRST]: each new episode goes in when the feed brings it.
+ * - [OLDEST_FIRST]: to catch up on a show. Its oldest unplayed episode goes in, and the next one follows when that
+ *   one is played. New episodes wait their turn in date order.
+ */
+enum class PlayOrder { NEWEST_FIRST, OLDEST_FIRST }
+
+/** What [CatchUp] needs to know of each of a show's episodes. */
+data class CatchUpEpisode(val id: Long, val publishedAt: Long, val played: Boolean)
+
+/** Which of an [PlayOrder.OLDEST_FIRST] show's episodes go into the queue next. */
+object CatchUp {
+    /** Oldest first, by date, then by id for episodes of the same date. */
+    private val byDate = compareBy<CatchUpEpisode>({ it.publishedAt }, { it.id })
+
+    /**
+     * The episodes to add, oldest first: the oldest unplayed ones that are not queued and do not play now, so that the
+     * show has [want] episodes in the queue.
+     */
+    fun toQueue(episodes: List<CatchUpEpisode>, queued: Set<Long>, playing: Long?, want: Int): List<Long> {
+        val missing = want - episodes.count { it.id in queued }
+        if (missing <= 0) return emptyList()
+        return episodes.asSequence()
+            .filter { !it.played && it.id !in queued && it.id != playing }
+            .sortedWith(byDate)
+            .take(missing)
+            .map { it.id }
+            .toList()
+    }
+
+    /** The newest unplayed episode. */
+    fun newest(episodes: List<CatchUpEpisode>): Long? = episodes.filterNot { it.played }.maxWithOrNull(byDate)?.id
+
+    /**
+     * The unplayed episodes of a show to keep on the phone, [keep] at most: those in the queue first, in the queue's
+     * order, then the others in the show's [order].
+     */
+    fun ready(episodes: List<CatchUpEpisode>, queue: List<Long>, order: PlayOrder, keep: Int): List<Long> {
+        val unplayed = episodes.filterNot { it.played }
+        val place = queue.withIndex().associate { (i, id) -> id to i }
+        val queued = unplayed.filter { it.id in place }.sortedBy { place.getValue(it.id) }
+        val rest = unplayed.filter { it.id !in place }.sortedWith(if (order == PlayOrder.OLDEST_FIRST) byDate else byDate.reversed())
+        return (queued + rest).take(keep).map { it.id }
+    }
+
+    /** How many episodes an oldest-first show keeps in the queue: one, or the show's limit when it has one. */
+    fun want(rule: ShowRule) = maxOf(1, rule.maxInQueue)
+}

@@ -2,6 +2,7 @@ package com.biskyt.mypodplayer.data
 
 import androidx.test.core.app.ApplicationProvider
 import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.core.queue.PlayOrder
 import com.biskyt.mypodplayer.core.queue.QueueMode
 import com.biskyt.mypodplayer.testutil.DAY
 import com.biskyt.mypodplayer.testutil.rss
@@ -84,5 +85,51 @@ class FeedRepositoryTest {
         feeds["b"] = rss("B", 2, now)
         assertEquals(1, container.refreshAll())
         assertEquals("HTTP 404 from ${server.hostName}", container.db.shows().get(a)!!.checkError)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+class OldestFirstTest {
+    private val server = MockWebServer()
+    private var feed = ""
+    private val container get() = ApplicationProvider.getApplicationContext<PodApp>().container
+    private val now = System.currentTimeMillis()
+
+    @Before
+    fun setUp() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse().setBody(feed)
+        }
+        server.start()
+    }
+
+    @After
+    fun tearDown() = server.shutdown()
+
+    private fun queueTitles() = runBlocking { container.queue.ids().map { container.db.episodes().get(it)!!.title } }
+
+    @Test
+    fun catchingUpPlaysTheOldestUnplayedEpisodeAndThenTheNext() = runBlocking {
+        feed = rss("Old", 4, now - DAY)
+        val show = container.feeds.subscribe(server.url("/old").toString())
+        assertEquals(listOf("Old 4"), queueTitles())
+
+        // The user catches up: the newest leaves the queue, and the oldest goes in.
+        container.feeds.setPlayOrder(show, PlayOrder.OLDEST_FIRST)
+        assertEquals(listOf("Old 1"), queueTitles())
+
+        // Played: the next oldest follows.
+        val first = container.queue.ids().single()
+        container.markPlayed(first)
+        assertEquals(listOf("Old 2"), queueTitles())
+
+        // A new episode waits its turn in date order.
+        feed = rss("Old", 5, now)
+        container.refreshAll()
+        assertEquals(listOf("Old 2"), queueTitles())
+
+        // Back to newest first: the newest unplayed episode goes in.
+        container.feeds.setPlayOrder(show, PlayOrder.NEWEST_FIRST)
+        assertEquals(listOf("Old 5"), queueTitles())
     }
 }

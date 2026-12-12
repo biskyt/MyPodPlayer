@@ -46,7 +46,7 @@ fun DownloadsScreen(container: AppContainer, connection: PlayerConnection, actio
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
             items(rows, key = { it.id }) { row ->
-                EpisodeCard(row, onPlay = { connection.play(row.id) }, actions = actionsFor(row), playing = row.id == playingId)
+                EpisodeCard(row, onPlay = { connection.play(row.id) }, actions = { actionsFor(row) }, playing = row.id == playingId)
             }
         }
     }

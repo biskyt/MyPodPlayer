@@ -42,7 +42,7 @@ class AppRootUiTest {
         compose.setContent { AppRoot(app.container, PlayerConnection(app)) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTextExists("The Romans") }
         compose.onNodeWithText("1 episode · 1 h 0 min · 1 show").assertIsDisplayed()
-        compose.onNodeWithText("Shows").performClick()
+        compose.onAllNodes(androidx.compose.ui.test.hasText("Podcasts"))[0].performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTextExists("History Hour") }
     }
 

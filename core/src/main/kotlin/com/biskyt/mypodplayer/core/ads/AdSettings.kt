@@ -5,8 +5,8 @@ import kotlinx.serialization.Serializable
 /** A show's settings for finding and skipping parts. Each finder and each skip can be on or off. */
 @Serializable
 data class AdSettings(
-    /** Look for adverts and sponsor messages in this show's downloads. */
-    val find: Boolean = false,
+    /** Scan this podcast's downloads for adverts and sponsor messages. On by default (the owner, 2026-12-12). */
+    val find: Boolean = true,
     val area: Area = Area.WHOLE,
     /** For [Area.EDGES]: the minutes at the start and at the end to search. */
     val firstMinutes: Int = 10,
@@ -21,8 +21,11 @@ data class AdSettings(
     val skipSponsors: Boolean = false,
     val skipIntro: Boolean = false,
     val skipOutro: Boolean = false,
-    /** Ask for files with a request that some ad servers fill with fewer adverts (no cookies, a plain user agent). */
-    val plainRequests: Boolean = false,
+    /**
+     * Ask for the file as a download tool does. Some hosts then put no adverts in it (Acast and AdsWizz did, on
+     * 2026-12-12: the same bytes each time, with no advert breaks). On by default (the owner, 2026-12-12).
+     */
+    val withoutInsertedAds: Boolean = true,
 ) {
     enum class Area { WHOLE, EDGES, START, END }
 

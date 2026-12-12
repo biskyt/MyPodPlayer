@@ -115,3 +115,20 @@ class ResamplerTest {
         assertTrue(total in 7_999..8_000)
     }
 }
+
+class AdInsertionCheckTest {
+    @Test
+    fun verdicts() {
+        // The owner's Acast podcast, 2026-12-12: the app's request varied, the other one gave the same smaller file.
+        assertEquals(
+            AdInsertionCheck.Verdict.BLOCKED,
+            AdInsertionCheck.verdict(listOf(77_066_198, 76_152_776), listOf(68_548_547, 68_548_547)),
+        )
+        assertEquals(AdInsertionCheck.Verdict.INSERTED_BOTH_WAYS, AdInsertionCheck.verdict(listOf(5, 6), listOf(7, 8)))
+        assertEquals(AdInsertionCheck.Verdict.NONE_FOUND, AdInsertionCheck.verdict(listOf(9, 9), listOf(9, 9)))
+        // Another file for each request, but no change between requests: no inserted adverts.
+        assertEquals(AdInsertionCheck.Verdict.NONE_FOUND, AdInsertionCheck.verdict(listOf(1_000, 1_000), listOf(1_200, 1_200)))
+        assertEquals(AdInsertionCheck.Verdict.NONE_FOUND, AdInsertionCheck.verdict(listOf(1_200, 1_200), listOf(1_000, 1_000)))
+        assertEquals(AdInsertionCheck.Verdict.UNKNOWN, AdInsertionCheck.verdict(listOf(0, 9), listOf(9, 9)))
+    }
+}

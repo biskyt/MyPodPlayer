@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import com.biskyt.mypodplayer.AppContainer
+import com.biskyt.mypodplayer.core.queue.PlayOrder
 import com.biskyt.mypodplayer.data.EpisodeRow
 import com.biskyt.mypodplayer.player.PlayerConnection
 import kotlinx.coroutines.launch
@@ -63,7 +64,7 @@ fun ShowScreen(
         TopAppBar(
             title = { Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-            actions = { IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Tune, "Show settings") } },
+            actions = { IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Tune, "Podcast Settings") } },
         )
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
@@ -80,7 +81,11 @@ fun ShowScreen(
                             modifier = Modifier.padding(top = 4.dp),
                         )
                         s.checkError?.let {
-                            Text("Last check: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            Text(
+                                "Last feed update: $it",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }
@@ -99,17 +104,19 @@ fun ShowScreen(
             }
             item {
                 Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { settings = true }) { Text("Queue and skips") }
+                    FilledTonalButton(onClick = { settings = true }) { Text("Podcast Settings") }
                     OutlinedButton(onClick = { confirmRemove = true }) { Text("Unsubscribe") }
                 }
             }
-            items(episodes, key = { it.id }) { row ->
+            // The list follows the show's order: oldest first when catching up.
+            val ordered = if (s.playOrder == PlayOrder.OLDEST_FIRST) episodes.asReversed() else episodes
+            items(ordered, key = { it.id }) { row ->
                 EpisodeCard(
                     row = row,
                     playing = row.id == playingId,
                     showArt = false,
                     onPlay = { connection.play(row.id) },
-                    actions = actionsFor(row),
+                    actions = { actionsFor(row) },
                 )
             }
         }
@@ -119,7 +126,7 @@ fun ShowScreen(
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
             title = { Text("Unsubscribe from ${s.title}?") },
-            text = { Text("Its episodes leave the queue, and its downloads are deleted.") },
+            text = { Text("The app removes its episodes from the queue and deletes its downloads.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmRemove = false

@@ -4,6 +4,7 @@ import com.biskyt.mypodplayer.BuildConfig
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import okhttp3.Credentials
+import okhttp3.OkHttp
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -13,19 +14,19 @@ object Http {
     val userAgent = "MyPodPlayer/${BuildConfig.VERSION_NAME} (+https://github.com/biskyt/MyPodPlayer)"
 
     /**
-     * A plain user agent, for shows where the user turns on "Fewer adverts". Some ad servers put fewer adverts into a
-     * file for a request that does not name a podcast app. It also gives the second download that the compare needs.
+     * The HTTP library's own user agent, as a download tool sends it. Some ad servers put no adverts into a file for
+     * a request that does not come from a listener's app. Such a download may then not count as a listen for the show.
      */
-    const val PLAIN_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+    val libraryAgent = "okhttp/${OkHttp.VERSION}"
 
-    /** The user agent of a show's downloads: [PLAIN_AGENT] when the show asks for fewer adverts. */
-    fun agentFor(plain: Boolean) = if (plain) PLAIN_AGENT else userAgent
+    /** The user agent of a show's downloads: [libraryAgent] for a download without inserted adverts. */
+    fun agentFor(withoutInsertedAds: Boolean) = if (withoutInsertedAds) libraryAgent else userAgent
 
     /**
-     * The user agent of the compare's second download: always the other one. An ad server can choose adverts by the
-     * user agent, so the other one makes different adverts more likely.
+     * The user agent of the compare's second download: always the other one. An ad server chooses adverts by the
+     * user agent, so the other one makes a difference more likely.
      */
-    fun otherAgent(plain: Boolean) = agentFor(!plain)
+    fun otherAgent(withoutInsertedAds: Boolean) = agentFor(!withoutInsertedAds)
 
     fun client(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -60,3 +61,26 @@ fun OkHttpClient.get(url: String, agent: String? = null, range: String? = null):
 
 /** The body of a reply as text. */
 fun OkHttpClient.text(url: String): String = get(url).use { it.body?.string() ?: throw HttpException(it.code, "Empty reply") }
+
+/**
+ * Asks for an episode's audio. Without inserted adverts, the request is a download tool's. A host that refuses that
+ * request (4xx) gets the app's own request, so the download still works.
+ */
+fun OkHttpClient.getAudio(url: String, withoutInsertedAds: Boolean, range: String? = null): Response = try {
+    get(url, agent = Http.agentFor(withoutInsertedAds), range = range)
+} catch (e: HttpException) {
+    if (!withoutInsertedAds || e.code !in 400..499) throw e
+    get(url, agent = Http.userAgent, range = range)
+}
+
+/**
+ * The whole file's size, from a request for its first byte: Content-Range, or Content-Length from a host that sends
+ * the whole file (it is not read). 0 when the host does not say, or refuses the request.
+ */
+fun OkHttpClient.fileSize(url: String, agent: String): Long = runCatching {
+    get(url, agent = agent, range = "bytes=0-0").use { r ->
+        r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+            ?: r.header("Content-Length")?.toLongOrNull()?.takeIf { r.code == 200 }
+            ?: 0L
+    }
+}.getOrDefault(0L)

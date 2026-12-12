@@ -148,6 +148,9 @@ object PodcastAddict {
         // Played episodes are not in [matched], so the queue holds only what is still to play.
         val queue = backup.playlist.mapNotNull { matched[it] }
         container.queue.replaceAll(queue.map { it.id } + container.queue.ids())
+        // Podcasts that play oldest first get their next unplayed episode, now that the played marks are in.
+        container.queue.catchUp(showIds.values.mapNotNull { db.shows().get(it) })
+        container.topUpDownloads()
         return ImportReport(showIds.size, failed, played, resumed, queue.size, notFound)
     }
 

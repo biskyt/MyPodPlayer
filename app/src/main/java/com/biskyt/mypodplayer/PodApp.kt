@@ -20,6 +20,7 @@ open class PodApp : Application() {
     protected open fun startDailyCheck() {
         container.scope.launch {
             container.jobs.scheduleDailyCheck(container.settings.current().checkTime, changed = false)
+            container.resumeUnfinished()
         }
     }
 }
