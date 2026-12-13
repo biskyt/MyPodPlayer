@@ -158,45 +158,9 @@ private fun ShowOptionsSheet(
                 RadioRow(c.title, show.ads.insertion == c.insertion, c.detail) { ads { it.copy(insertion = c.insertion) } }
             }
             insertionTest()
-            SwitchRow(
-                "Scan for adverts",
-                show.ads.find,
-                "The phone scans each episode after it downloads, for sponsor messages, intros and outros. " +
-                    "Settings › Skip chooses what is skipped.",
-            ) { on ->
-                ads { it.copy(find = on) }
-            }
-            if (show.ads.find) {
-                Hint("Where to look")
-                ChoiceRow(
-                    listOf(
-                        AdSettings.Area.EDGES to "Start and end",
-                        AdSettings.Area.START to "Start",
-                        AdSettings.Area.END to "End",
-                        AdSettings.Area.WHOLE to "All",
-                    ),
-                    show.ads.area,
-                ) { area -> ads { it.copy(area = area) } }
-                if (show.ads.area == AdSettings.Area.EDGES || show.ads.area == AdSettings.Area.START) {
-                    StepperRow("Minutes at the start", show.ads.firstMinutes, 1..60) { m -> ads { it.copy(firstMinutes = m) } }
-                }
-                if (show.ads.area == AdSettings.Area.EDGES || show.ads.area == AdSettings.Area.END) {
-                    StepperRow("Minutes at the end", show.ads.lastMinutes, 1..60) { m -> ads { it.copy(lastMinutes = m) } }
-                }
-                SwitchRow(
-                    "Read transcript",
-                    show.ads.transcribe,
-                    "Finds sponsor messages that the hosts read. The app uses the feed's transcript, or makes a transcript on the phone."
-                ) { on ->
-                    ads { it.copy(transcribe = on) }
-                }
-                SwitchRow(
-                    "Learn the intro and outro",
-                    show.ads.introOutro,
-                    "The app learns them once for each podcast, from two downloads."
-                ) { on ->
-                    ads { it.copy(introOutro = on) }
-                }
+            Hint("Scan after the download")
+            SCAN_CHOICES.forEach { c ->
+                RadioRow(c.title, show.ads.scan == c.scan, c.detail) { ads { it.copy(scan = c.scan) } }
             }
             extra()
             Spacer(Modifier.height(32.dp))
@@ -230,6 +194,21 @@ private fun FeedAddress(container: AppContainer, show: ShowEntity) {
         }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Use this feed") }
     }
 }
+
+/** One scan level, as Podcast Settings shows it. */
+private class ScanChoice(val scan: AdSettings.Scan, val title: String, val detail: String)
+
+/** The four scan levels (the owner, 2026-12-13). Settings › Skip chooses what is skipped. */
+private val SCAN_CHOICES = listOf(
+    ScanChoice(AdSettings.Scan.NONE, "No scan", "Only the ads that \"Detect\" finds are skipped."),
+    ScanChoice(AdSettings.Scan.AUDIO, "Audio scan", "Chapters, and the show's own intro and outro. No transcript."),
+    ScanChoice(
+        AdSettings.Scan.LIGHT,
+        "Light scan",
+        "Also a transcript of the start, the end and the likely ad breaks, to find sponsor reads and self promotion.",
+    ),
+    ScanChoice(AdSettings.Scan.FULL, "Full scan", "A transcript of the whole episode: finds the most, and takes the longest."),
+)
 
 /** One ad insertion choice, as Podcast Settings shows it. */
 private class InsertionChoice(val insertion: AdSettings.Insertion, val title: String, val detail: String? = null)

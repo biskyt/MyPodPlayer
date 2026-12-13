@@ -3,7 +3,6 @@ package com.biskyt.mypodplayer.player
 import android.content.Context
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.analysis.TextLog
-import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.core.ads.SkipReport
 import com.biskyt.mypodplayer.core.ads.Transcript
@@ -138,23 +137,17 @@ class SkipRecorder(
             durationMs = e.durationMs ?: 0,
             scan = e.analysis.name.lowercase() + (e.analysisNote?.let { " ($it)" } ?: ""),
             finders =
-            finders(show) + " Skip: adverts ${onOff(skips.adverts)}, intros ${onOff(skips.intros)}, outros ${onOff(skips.outros)}.",
+            finders(show) +
+                " Skip: adverts ${onOff(
+                    skips.adverts
+                )}, intros ${onOff(skips.intros)}, outros ${onOff(skips.outros)}, self promotion ${onOff(skips.promos)}.",
         )
         return SkipReport.entry(time, about, move, e.segments, cues)
     }
 
     private fun finders(show: ShowEntity?): String {
         val ads = show?.ads ?: return "Podcast settings: not known."
-        val insertion = "Ad insertion: ${ads.insertion.name.lowercase()}."
-        if (!ads.find) return "$insertion Scan for adverts: off."
-        val area = when (ads.area) {
-            AdSettings.Area.WHOLE -> "all"
-            AdSettings.Area.EDGES -> "first ${ads.firstMinutes} and last ${ads.lastMinutes} min"
-            AdSettings.Area.START -> "first ${ads.firstMinutes} min"
-            AdSettings.Area.END -> "last ${ads.lastMinutes} min"
-        }
-        return "$insertion Scan for adverts: $area; transcript ${onOff(ads.transcribe)}, " +
-            "intro and outro ${onOff(ads.introOutro)}."
+        return "Ad insertion: ${ads.insertion.name.lowercase()}. Scan: ${ads.scan.name.lowercase()}."
     }
 
     private fun onOff(on: Boolean) = if (on) "on" else "off"

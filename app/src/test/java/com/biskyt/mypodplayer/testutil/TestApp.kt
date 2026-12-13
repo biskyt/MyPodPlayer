@@ -23,6 +23,8 @@ class TestApp : PodApp() {
 
     /** Robolectric ends the app after each test: its databases close too, else Android warns of a leak. */
     override fun onTerminate() {
+        // Work that resumed late must not run in the next test (createUiComposeRule).
+        stopMainThreadEffects()
         // The settings file is one for the whole test process: each test starts from the defaults.
         runBlocking { container.settings.update { Settings() } }
         container.db.close()

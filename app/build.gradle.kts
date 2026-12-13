@@ -132,6 +132,7 @@ dependencies {
     implementation(libs.coroutines.guava)
     implementation(libs.okhttp)
     implementation(libs.onnxruntime.android.qnn)
+    implementation(libs.tensorflow.lite)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.media3.datasource.okhttp)

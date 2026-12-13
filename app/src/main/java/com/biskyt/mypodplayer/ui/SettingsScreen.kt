@@ -50,11 +50,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.work.WorkManager
 import com.biskyt.mypodplayer.AppContainer
+import com.biskyt.mypodplayer.analysis.ModelFiles
 import com.biskyt.mypodplayer.analysis.TextLog
 import com.biskyt.mypodplayer.core.schedule.DailyTime
 import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.Settings
-import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.importer.ImportReport
 import com.biskyt.mypodplayer.importer.OpmlFiles
 import com.biskyt.mypodplayer.importer.PodcastAddict
@@ -113,6 +113,9 @@ fun SettingsScreen(container: AppContainer) {
                 SwitchRow("Adverts and sponsor messages", s.skips.adverts) { on -> update { it.copy(skips = it.skips.copy(adverts = on)) } }
                 SwitchRow("Intros", s.skips.intros) { on -> update { it.copy(skips = it.skips.copy(intros = on)) } }
                 SwitchRow("Outros", s.skips.outros) { on -> update { it.copy(skips = it.skips.copy(outros = on)) } }
+                SwitchRow("Self promotion", s.skips.promos, "The show's own tours, books, merch and Patreon.") { on ->
+                    update { it.copy(skips = it.skips.copy(promos = on)) }
+                }
                 SwitchRow(
                     "Play an audible tone when skipping",
                     s.skipBleep,
@@ -130,7 +133,8 @@ fun SettingsScreen(container: AppContainer) {
                     s.whisper,
                     "For podcasts with no transcript. Nothing leaves the phone.",
                 ) { on -> update { it.copy(whisper = on) } }
-                if (s.whisper) SpeechModelFiles(container, container.speechModel(s))
+                if (s.whisper) ModelFilesRow(container, container.speechFiles.getValue(container.speechModel(s)), "Speech model")
+                ModelFilesRow(container, container.scanModels, "Sound and text models")
                 SwitchRow(
                     "Keep transcripts",
                     s.keepTranscripts,
@@ -242,28 +246,27 @@ fun SettingsScreen(container: AppContainer) {
     }
 }
 
-/** A speech model's files: on the phone, downloading (with its progress), or a button to download them now. */
+/** A model's files: on the phone, downloading on Wi-Fi (with its progress), or a button to download them now. */
 @Composable
-private fun SpeechModelFiles(container: AppContainer, model: SpeechModel) {
+private fun ModelFilesRow(container: AppContainer, files: ModelFiles, name: String) {
     val context = LocalContext.current
-    val files = container.speechFiles.getValue(model)
-    val work by remember(model) {
-        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(Jobs.modelWork(model))
+    val work by remember(files.key) {
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(files.key)
     }.collectAsState(initial = emptyList())
     val running = work.firstOrNull { !it.state.isFinished }
     val size = Formatter.formatShortFileSize(context, files.totalBytes)
     when {
         running != null -> {
             val done = running.progress.getFloat(Jobs.PROGRESS, 0f)
-            Hint("The speech model downloads on Wi-Fi: ${(done * 100).toInt()}% of $size.")
+            Hint("$name: downloading on Wi-Fi, ${(done * 100).toInt()}% of $size.")
             LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
         }
-        files.ready() -> Hint("The speech model is on the phone ($size).")
+        files.ready() -> Hint("$name: on the phone ($size).")
         else -> {
-            Hint("The speech model ($size) downloads once, on Wi-Fi, when a scan first needs it.")
-            TextButton(onClick = { container.jobs.downloadModel(model) }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                Text("Download the speech model now")
-            }
+            Hint("$name: $size, downloaded once on Wi-Fi when a scan first needs it.")
+            TextButton(onClick = {
+                container.jobs.download(files)
+            }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Download now") }
         }
     }
 }

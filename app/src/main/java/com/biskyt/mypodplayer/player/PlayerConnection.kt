@@ -52,6 +52,11 @@ class PlayerConnection(private val context: Context) {
         future.addListener({
             val c = runCatching { future.get() }.getOrNull() ?: return@addListener
             controller = c
+            // An episode asked for before the connection (a voice search when the app opens).
+            waiting?.let { id ->
+                waiting = null
+                play(id)
+            }
             c.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = update()
             })
@@ -83,9 +88,15 @@ class PlayerConnection(private val context: Context) {
         )
     }
 
-    /** Plays an episode. The service takes it out of the queue. */
+    /** An episode to play as soon as the connection is made. */
+    private var waiting: Long? = null
+
+    /** Plays an episode. The service takes it out of the queue. Before the connection is made, it plays once it is. */
     fun play(episodeId: Long, startMs: Long? = null) {
-        val c = controller ?: return
+        val c = controller ?: run {
+            waiting = episodeId
+            return
+        }
         val item = MediaItem.Builder().setMediaId(episodeId.toString()).build()
         // With no start, the service starts at the episode's saved place.
         if (startMs == null) c.setMediaItem(item) else c.setMediaItem(item, startMs)

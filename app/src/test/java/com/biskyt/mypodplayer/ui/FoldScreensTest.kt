@@ -1,6 +1,5 @@
 package com.biskyt.mypodplayer.ui
 
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -14,6 +13,7 @@ import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeEntity
 import com.biskyt.mypodplayer.data.ShowEntity
 import com.biskyt.mypodplayer.player.PlayerConnection
+import com.biskyt.mypodplayer.testutil.createUiComposeRule
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -31,7 +31,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class FoldScreensTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createUiComposeRule()
 
     private val app = ApplicationProvider.getApplicationContext<PodApp>()
 

@@ -7,7 +7,7 @@ import kotlin.math.sin
 /**
  * The short, soft tone that plays when the player skips a part: a low sine wave (no harsh overtones), quiet, with a
  * fade in and out so that it does not click. The number of beeps tells what was skipped (the owner, 2026-12-13): one
- * for an intro or outro, two for an advert, three for a sponsor message.
+ * for an intro, an outro or the show's own promotion, two for an advert, three for a sponsor message.
  */
 object SkipTone {
     const val HZ = 587.0

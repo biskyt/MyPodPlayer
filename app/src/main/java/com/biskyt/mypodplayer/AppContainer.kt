@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.room.withTransaction
 import com.biskyt.mypodplayer.analysis.Analyzer
 import com.biskyt.mypodplayer.analysis.ScanLog
+import com.biskyt.mypodplayer.analysis.ScanModels
 import com.biskyt.mypodplayer.analysis.WhisperFiles
 import com.biskyt.mypodplayer.analysis.WhisperTranscriber
 import com.biskyt.mypodplayer.backup.AppBackup
@@ -54,6 +55,10 @@ class AppContainer(
 
     /** Each speech model's files on the phone. The app chooses the model itself ([speechModel]). */
     val speechFiles = SpeechModel.entries.associateWith { WhisperFiles(context, it) }
+    val scanModels = ScanModels(context)
+
+    /** Every model that the app downloads: `ModelWorker` finds one by its key. */
+    val modelFiles: List<com.biskyt.mypodplayer.analysis.ModelFiles> = speechFiles.values + scanModels
     val scanLog = ScanLog(context)
     val skipLog = SkipLog(context, scope)
     val whisper = WhisperTranscriber(context, speechFiles, scanLog::add)
@@ -68,8 +73,9 @@ class AppContainer(
         scanLog::add,
         whisperOn = { settings.current().whisper },
         speechModel = { speechModel(settings.current()) },
-        fetchModel = { jobs.downloadModel(it) },
+        fetchModel = jobs::download,
         npuFailed = { npuFailed() },
+        scanModels = scanModels,
     )
     val feeds = FeedRepository(db, http, queue, { settings.current().showDefaults }) { topUpDownloads(it) }
     val directory = Directory(http)
@@ -174,7 +180,7 @@ class AppContainer(
     }
 
     /** Starts the scan worker, if it does not wait or run already. */
-    private suspend fun startScans() {
+    suspend fun startScans() {
         val s = settings.current()
         jobs.scans(s.analyseWhileCharging, s.wifiOnly)
     }
@@ -208,7 +214,7 @@ class AppContainer(
     /** The NPU model did not start: the CPU model until the next update, and the NPU model's files go. */
     private suspend fun npuFailed() {
         settings.update { it.copy(npuFailedFor = installedAt) }
-        withContext(Dispatchers.IO) { speechFiles.getValue(SpeechModel.QUALCOMM_BASE).dir.deleteRecursively() }
+        withContext(Dispatchers.IO) { speechFiles.getValue(SpeechModel.QUALCOMM_TINY).dir.deleteRecursively() }
     }
 
     /**
@@ -262,7 +268,8 @@ class AppContainer(
 
     suspend fun storageUse() = withContext(Dispatchers.IO) {
         val episodes = bytes(episodesDir(context))
-        val model = speechFiles.values.sumOf { bytes(it.dir) }
+        // The speech models and the scans' sound and text models.
+        val model = speechFiles.values.sumOf { bytes(it.dir) } + bytes(scanModels.dir)
         val all = listOfNotNull(context.filesDir, context.cacheDir, context.getExternalFilesDir(null)).sumOf(::bytes)
         StorageUse(episodes, model, (all - episodes - model).coerceAtLeast(0))
     }
@@ -337,8 +344,8 @@ private fun EpisodeBrief.wantsDownload(now: Long) = when (download) {
     else -> false
 }
 
-/** The folders of the speech models that builds 7 to 11 had, for tests. */
-private val OLD_MODEL_FOLDERS = listOf("whisper", "whisper-qualcomm_tiny", "whisper-wav2vec2")
+/** Builds 7 to 11's test models, and build 12 to 20's Qualcomm Whisper-Base (build 21 has Whisper-Tiny). */
+private val OLD_MODEL_FOLDERS = listOf("whisper", "whisper-wav2vec2", "whisper-qualcomm_base")
 
 /** A file newer than this is never a leftover: its work can have started a moment ago. */
 private const val LEFTOVER_AGE_MS = 10 * 60_000L

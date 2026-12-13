@@ -172,8 +172,8 @@ class ShowDefaultsTest {
             keepDownloads = 7,
             speed = 1.5f,
             ads = com.biskyt.mypodplayer.core.ads.AdSettings(
-                find = true,
-                insertion = com.biskyt.mypodplayer.core.ads.AdSettings.Insertion.OFF
+                insertion = com.biskyt.mypodplayer.core.ads.AdSettings.Insertion.OFF,
+                scan = com.biskyt.mypodplayer.core.ads.AdSettings.Scan.FULL
             ),
         )
         // The same subscription time: each takes the clock's time, which can move between the two.

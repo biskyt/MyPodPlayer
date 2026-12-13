@@ -11,6 +11,9 @@ enum class SegmentKind {
     SPONSOR,
     INTRO,
     OUTRO,
+
+    /** The show's own promotion: its tour, its book, its Patreon (the owner, 2026-12-13: "Self promotion"). */
+    PROMO,
 }
 
 /** How the app found a segment. */
@@ -45,36 +48,6 @@ data class Segment(
     fun overlaps(other: Segment) = startMs < other.endMs && other.startMs < endMs
 }
 
-/** The parts of an episode where the finders look, to keep their work small. */
-data class SearchArea(val firstMinutes: Int? = null, val lastMinutes: Int? = null) {
-    val whole get() = firstMinutes == null && lastMinutes == null
-
-    /** The parts to search, in milliseconds. A whole search is one part from 0 to [durationMs]. */
-    fun ranges(durationMs: Long): List<LongRange> {
-        if (whole) return listOf(0L..durationMs)
-        val out = mutableListOf<LongRange>()
-        firstMinutes?.let { out += 0L..minOf(durationMs, it * MINUTE) }
-        lastMinutes?.let { out += maxOf(0L, durationMs - it * MINUTE)..durationMs }
-        return merge(out)
-    }
-
-    fun contains(segment: Segment, durationMs: Long) = ranges(durationMs).any { segment.startMs < it.last && it.first < segment.endMs }
-
-    private fun merge(ranges: List<LongRange>): List<LongRange> {
-        val sorted = ranges.sortedBy { it.first }
-        val out = mutableListOf<LongRange>()
-        for (r in sorted) {
-            val last = out.lastOrNull()
-            if (last != null && r.first <= last.last) out[out.lastIndex] = last.first..maxOf(last.last, r.last) else out += r
-        }
-        return out
-    }
-
-    companion object {
-        const val MINUTE = 60_000L
-    }
-}
-
 object Segments {
     /**
      * Joins segments of the same kind that overlap or are less than [gapMs] apart. Where kinds overlap, an advert wins
@@ -98,7 +71,7 @@ object Segments {
             out
         }
         var result = listOf<Segment>()
-        for (kind in listOf(SegmentKind.AD, SegmentKind.SPONSOR, SegmentKind.INTRO, SegmentKind.OUTRO)) {
+        for (kind in SegmentKind.entries) {
             for (s in byKind[kind].orEmpty()) result = result + cut(s, result)
         }
         return result.sortedBy { it.startMs }

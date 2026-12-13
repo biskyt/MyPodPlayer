@@ -15,6 +15,8 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.analysis.ModelFiles
+import com.biskyt.mypodplayer.analysis.ModelNotReady
 import com.biskyt.mypodplayer.analysis.WhisperFiles
 import com.biskyt.mypodplayer.backup.AppBackup
 import com.biskyt.mypodplayer.backup.BackupFiles
@@ -97,13 +99,13 @@ class Jobs(private val context: Context) {
         work.enqueueUniquePeriodicWork(DAILY, policy, request)
     }
 
-    /** Downloads a speech model, once, on Wi-Fi. */
-    fun downloadModel(model: SpeechModel) {
+    /** Downloads a model's files (a speech model, or the scans' sound and text models), once, on Wi-Fi. */
+    fun download(files: ModelFiles) {
         val request = OneTimeWorkRequestBuilder<ModelWorker>()
             .setConstraints(network(wifiOnly = true).setRequiresStorageNotLow(true).build())
-            .setInputData(workDataOf(MODEL_NAME to model.name))
+            .setInputData(workDataOf(MODEL_NAME to files.key))
             .build()
-        work.enqueueUniqueWork(modelWork(model), ExistingWorkPolicy.KEEP, request)
+        work.enqueueUniqueWork(files.key, ExistingWorkPolicy.KEEP, request)
     }
 
     /** Makes a backup every [schedule]'s days, or never. */
@@ -313,21 +315,25 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             c.db.episodes().restartRunningScans()
             while (true) {
                 val id = c.db.episodes().nextScan() ?: return Result.success()
-                scan(c, id)
+                // A scan that waits for a model ends the worker: the model's download starts the scans again.
+                if (!scan(c, id)) return Result.success()
             }
         } finally {
             running.set(false)
         }
     }
 
-    /** Scans one episode. A failure is saved with its reason (FAILED), and the worker goes on to the next one. */
-    private suspend fun scan(c: AppContainer, id: Long) {
+    /**
+     * Scans one episode. A failure is saved with its reason (FAILED), and the worker goes on to the next one. Gives false
+     * when the scan waits for a model's download ([ModelNotReady]): the next scans need it too.
+     */
+    private suspend fun scan(c: AppContainer, id: Long): Boolean {
         // Read now: the scan can have waited a long time, and the user can have marked parts since.
-        val episode = c.db.episodes().get(id) ?: return
+        val episode = c.db.episodes().get(id) ?: return true
         val show = c.db.shows().get(episode.showId)
         if (show == null) {
             c.db.episodes().setAnalysis(id, AnalysisState.NONE, null)
-            return
+            return true
         }
         c.db.episodes().setAnalysis(id, AnalysisState.RUNNING, null)
         // A scan with a transcript can take minutes: in the foreground, Android does not stop it.
@@ -357,11 +363,16 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // The scan waits again, unless the user stopped all scans (then it is not RUNNING any more).
             withContext(NonCancellable) { c.db.episodes().scanWaitsAgain(id) }
             throw e
+        } catch (e: ModelNotReady) {
+            c.scanLog.add("Scan of \"${episode.title}\" waits: ${e.message}")
+            c.db.episodes().scanWaitsAgain(id)
+            return false
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             Log.w("AnalysisWorker", "Scan of episode $id failed", e)
             c.scanLog.add("Scan of \"${episode.title}\" failed: ${failure(e)}")
             c.db.episodes().setAnalysis(id, AnalysisState.FAILED, failure(e))
         }
+        return true
     }
 
     private companion object {
@@ -405,13 +416,13 @@ private class Throttle(private val everyMs: Long) {
  * Downloads the files of [files]'s model that are not on the phone yet. [progress] gets how much is done, from 0 to 1.
  * A file that stopped part-way continues from where it stopped (see [resume]). A zip is unpacked, and then it goes.
  */
-internal suspend fun downloadModel(http: okhttp3.OkHttpClient, files: WhisperFiles, progress: suspend (Float) -> Unit) =
+internal suspend fun downloadModel(http: okhttp3.OkHttpClient, files: ModelFiles, progress: suspend (Float) -> Unit) =
     // One download of a model at a time: the speech test and the model's own work must not write the same file.
-    modelLocks.getOrPut(files.model) { Mutex() }.withLock { downloadModelNow(http, files, progress) }
+    modelLocks.getOrPut(files.dir.path) { Mutex() }.withLock { downloadModelNow(http, files, progress) }
 
-private val modelLocks = java.util.concurrent.ConcurrentHashMap<SpeechModel, Mutex>()
+private val modelLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
 
-private suspend fun downloadModelNow(http: okhttp3.OkHttpClient, files: WhisperFiles, progress: suspend (Float) -> Unit) {
+private suspend fun downloadModelNow(http: okhttp3.OkHttpClient, files: ModelFiles, progress: suspend (Float) -> Unit) {
     files.dir.mkdirs()
     val (whole, missing) = files.parts.partition { files.isWhole(it) }
     var done = whole.sumOf { it.bytes }
@@ -468,19 +479,23 @@ private fun unzip(zip: File, dir: File, names: Map<String, Long>) {
     zip.delete()
 }
 
-/** Downloads a speech model's files ([Jobs.MODEL_NAME]) once, on Wi-Fi, in the foreground, and reports the progress. */
+/** Downloads a model's files ([Jobs.MODEL_NAME], its `ModelFiles.key`) once, on Wi-Fi, in the foreground, and reports the progress. */
 class ModelWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val c = applicationContext.container
-        // A download of a model that the app no longer has (one for tests, up to build 11) ends at once.
-        val model = SpeechModel.entries.firstOrNull { it.name == inputData.getString(Jobs.MODEL_NAME) } ?: return Result.success()
-        val title = "Download: ${model.label}"
+        val name = inputData.getString(Jobs.MODEL_NAME)
+        // A download of a model that the app no longer has (one for tests, up to build 20) ends at once. Builds before
+        // 21 gave the speech model's name, and its key since: both are found.
+        val files = c.modelFiles.firstOrNull { it.key == name || (it is WhisperFiles && it.model.name == name) } ?: return Result.success()
+        val title = "Download: ${files.label}"
         Foreground.show(this, Foreground.MODEL_NOTE, title)
         return try {
-            downloadModel(c.http, c.speechFiles.getValue(model)) { share ->
+            downloadModel(c.http, files) { share ->
                 setProgress(workDataOf(Jobs.PROGRESS to share))
                 Foreground.show(this@ModelWorker, Foreground.MODEL_NOTE, title, share)
             }
+            // The scans that waited for this model.
+            c.startScans()
             Result.success()
         } catch (e: CancellationException) {
             throw e

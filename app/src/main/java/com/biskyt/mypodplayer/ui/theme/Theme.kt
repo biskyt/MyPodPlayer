@@ -100,4 +100,5 @@ fun segmentColour(kind: SegmentKind): Color = when (kind) {
     SegmentKind.SPONSOR -> Color(0xFFFF9E7A)
     SegmentKind.INTRO -> Color(0xFF8EC5FF)
     SegmentKind.OUTRO -> Color(0xFFC9B8FF)
+    SegmentKind.PROMO -> Color(0xFFF2A7D8)
 }

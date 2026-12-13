@@ -75,6 +75,7 @@ fun kindName(kind: SegmentKind) = when (kind) {
     SegmentKind.SPONSOR -> "Sponsor"
     SegmentKind.INTRO -> "Intro"
     SegmentKind.OUTRO -> "Outro"
+    SegmentKind.PROMO -> "Self promotion"
 }
 
 /** "1 episode" or "3 episodes". */

@@ -83,6 +83,7 @@ private object Keys {
     val skipAdverts = booleanPreferencesKey("skip_adverts")
     val skipIntros = booleanPreferencesKey("skip_intros")
     val skipOutros = booleanPreferencesKey("skip_outros")
+    val skipPromos = booleanPreferencesKey("skip_promos")
     val hidePlayed = booleanPreferencesKey("hide_played")
     val keepTranscripts = booleanPreferencesKey("keep_transcripts")
     val npuFailedFor = longPreferencesKey("npu_failed_for")
@@ -91,7 +92,7 @@ private object Keys {
     /** The names of every setting that this build has: a restore takes only these. Add each new key here. */
     val names = listOf(
         hour, minute, wifi, charging, deletePlayed, back, forward, speed, whisper, showDefaults, skipBleep, skipAdverts,
-        skipIntros, skipOutros, hidePlayed, keepTranscripts, backupEvery,
+        skipIntros, skipOutros, skipPromos, hidePlayed, keepTranscripts, backupEvery,
     ).map { it.name }.toSet()
 
     /** Keys of settings that are gone or renamed: skip back's old key, the speech model, the NPU flag, the old Whisper switch and the country (the phone's own, read each time). */
@@ -164,7 +165,7 @@ private fun read(p: Preferences): Settings {
 }
 
 private fun readSkips(p: Preferences) = defaults.skips.let { d ->
-    Skips(p[Keys.skipAdverts] ?: d.adverts, p[Keys.skipIntros] ?: d.intros, p[Keys.skipOutros] ?: d.outros)
+    Skips(p[Keys.skipAdverts] ?: d.adverts, p[Keys.skipIntros] ?: d.intros, p[Keys.skipOutros] ?: d.outros, p[Keys.skipPromos] ?: d.promos)
 }
 
 private fun readDefaults(saved: String) = json.decodeFromString<ShowDefaults>(withoutOff(saved))
@@ -187,6 +188,7 @@ private fun write(p: MutablePreferences, new: Settings) {
     save(Keys.skipAdverts) { it.skips.adverts }
     save(Keys.skipIntros) { it.skips.intros }
     save(Keys.skipOutros) { it.skips.outros }
+    save(Keys.skipPromos) { it.skips.promos }
     save(Keys.hidePlayed) { it.hidePlayed }
     save(Keys.keepTranscripts) { it.keepTranscripts }
     save(Keys.npuFailedFor) { it.npuFailedFor }
@@ -219,13 +221,15 @@ internal fun withoutOff(savedDefaults: String) = savedDefaults.replace("\"queueM
 /**
  * The speech models that the app can use. The app chooses one itself (the owner, 2026-12-12: "The final app will auto
  * select the best option for the device type"). The speech lab (`spikes/speech-lab`) compares the models.
- * - [QUALCOMM_BASE]: Qualcomm's Whisper-Base, all on the NPU. Its files are built for the Snapdragon 8 Gen 3 only. In
- *   the lab it gave the best words and found the most adverts, 22 times as fast as real time, with little CPU.
+ * - [QUALCOMM_TINY]: Qualcomm's Whisper-Tiny, all on the NPU. Its files are built for the Snapdragon 8 Gen 3 only. In
+ *   the lab it was 25 times as fast as real time on 8 minutes, and about 16 times on whole episodes, and the advert
+ *   classifier works on its words (test 2). Whisper-Base (builds 12 to 20) gave better words but was slower.
  * - [WHISPER_TINY_EN]: OpenAI's English Whisper-Tiny on the CPU, for every other phone: the lab's fastest CPU model
  *   with good words.
  */
 enum class SpeechModel(val label: String, val onNpu: Boolean) {
-    QUALCOMM_BASE("Qualcomm Whisper-Base (NPU)", onNpu = true),
+    /** Qualcomm's Whisper-Tiny (build 21, the owner, 2026-12-13: "we already know the tiny NPU model gives good results"). */
+    QUALCOMM_TINY("Qualcomm Whisper-Tiny (NPU)", onNpu = true),
     WHISPER_TINY_EN("Whisper tiny.en (CPU)", onNpu = false),
     ;
 
@@ -234,7 +238,7 @@ enum class SpeechModel(val label: String, val onNpu: Boolean) {
         const val NPU_CHIP = "SM8650"
 
         /** The model for a phone with [chip]. After the NPU failed ([npuFailed]), the CPU model. */
-        fun forPhone(chip: String?, npuFailed: Boolean) = if (chip == NPU_CHIP && !npuFailed) QUALCOMM_BASE else WHISPER_TINY_EN
+        fun forPhone(chip: String?, npuFailed: Boolean) = if (chip == NPU_CHIP && !npuFailed) QUALCOMM_TINY else WHISPER_TINY_EN
     }
 }
 

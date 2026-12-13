@@ -1,7 +1,6 @@
 package com.biskyt.mypodplayer.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -9,6 +8,7 @@ import com.biskyt.mypodplayer.PodApp
 import com.biskyt.mypodplayer.data.EpisodeEntity
 import com.biskyt.mypodplayer.data.ShowEntity
 import com.biskyt.mypodplayer.player.PlayerConnection
+import com.biskyt.mypodplayer.testutil.createUiComposeRule
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -18,7 +18,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class AppRootUiTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createUiComposeRule()
 
     private val app = ApplicationProvider.getApplicationContext<PodApp>()
 
@@ -53,7 +53,7 @@ class AppRootUiTest {
 @RunWith(RobolectricTestRunner::class)
 class EpisodePageUiTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createUiComposeRule()
 
     private val app = ApplicationProvider.getApplicationContext<PodApp>()
 

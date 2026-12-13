@@ -10,7 +10,7 @@ import java.nio.IntBuffer
 import java.nio.ShortBuffer
 
 /**
- * Qualcomm's Whisper-Base for its NPU (AI Hub, Apache-2.0): an encoder and a decoder, each compiled for one chip
+ * Qualcomm's Whisper (Base or Tiny) for its NPU (AI Hub, Apache-2.0): an encoder and a decoder, each compiled for one chip
  * family (here the Snapdragon 8 Gen 3) and run whole on the NPU through ONNX Runtime's QNN provider. Unlike
  * [OrtWhisperModel], the decoder also runs on the NPU.
  *

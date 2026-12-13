@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto: MyPodPlayer is a media app, with the lists of CarLibrary. -->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>

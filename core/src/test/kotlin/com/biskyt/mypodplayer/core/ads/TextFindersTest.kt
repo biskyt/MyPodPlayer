@@ -24,26 +24,6 @@ class TextFindersTest {
     }
 
     @Test
-    fun findsASponsorRead() {
-        val cues = listOf(
-            Cue(0, 60_000, "So that was the history of the thing."),
-            Cue(60_000, 66_000, "This episode is brought to you by Acme mattresses."),
-            Cue(66_000, 80_000, "They are great, I sleep on one every night."),
-            Cue(80_000, 92_000, "Go to acme dot com slash pod and use code POD for 20 percent off."),
-            Cue(92_000, 96_000, "Anyway, back to the show."),
-            Cue(96_000, 200_000, "Where we talk about history and more history."),
-        )
-        val found = SponsorFinder.find(cues)
-        assertEquals(listOf(Segment(60_000, 92_000, SegmentKind.SPONSOR, SegmentSource.TRANSCRIPT, 0.9f)), found)
-    }
-
-    @Test
-    fun aMentionWithNoOfferIsNotAnAdvert() {
-        val cues = listOf(Cue(0, 5_000, "Today's sponsor of the war was the king of France."), Cue(5_000, 60_000, "He paid for ships."))
-        assertTrue(SponsorFinder.find(cues).isEmpty())
-    }
-
-    @Test
     fun chaptersMarkAdverts() {
         val body = """{"version":"1.2.0","chapters":[{"startTime":0,"title":"Intro"},{"startTime":60.5,"title":"Ad Break"},
             {"startTime":150,"title":"Main"},{"startTime":900,"title":"Our sponsors"}]}"""
@@ -88,12 +68,6 @@ class TextFindersTest {
         )
         assertEquals(merged[1], Segments.skipAt(merged, 25_000, setOf(SegmentKind.SPONSOR)))
         assertEquals(null, Segments.skipAt(merged, 39_500, setOf(SegmentKind.SPONSOR)))
-    }
-
-    @Test
-    fun edgesSearchArea() {
-        assertEquals(listOf(0L..600_000L, 3_000_000L..3_600_000L), SearchArea(10, 10).ranges(3_600_000))
-        assertEquals(listOf(0L..900_000L), SearchArea(10, 10).ranges(900_000))
     }
 }
 

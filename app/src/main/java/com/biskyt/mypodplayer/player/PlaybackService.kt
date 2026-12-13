@@ -18,8 +18,10 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionError
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.MainActivity
 import com.biskyt.mypodplayer.PodApp
@@ -32,6 +34,8 @@ import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeEntity
 import com.biskyt.mypodplayer.data.Settings
 import com.biskyt.mypodplayer.data.ShowEntity
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -61,12 +65,12 @@ val MediaItem.episodeId: Long? get() = mediaId.toLongOrNull()
  * parts that the episode's show skips are skipped as they come. The place is saved every few seconds, and at a pause.
  */
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var exo: ExoPlayer
 
     /** The player's session. Tests read it. */
-    internal var session: MediaSession? = null
+    internal var session: MediaLibrarySession? = null
         private set
     private var watch: Job? = null
     private var follow: Job? = null
@@ -74,7 +78,7 @@ class PlaybackService : MediaSessionService() {
     private var currentShow: ShowEntity? = null
 
     /** The show's advert settings: they choose which found parts the player skips. */
-    private var ads = AdSettings(find = false, insertion = AdSettings.Insertion.OFF)
+    private var ads = NO_SCAN
     private var skips = Skips()
     private var backMs = Settings().skipBackSeconds * 1000L
     private var forwardMs = Settings().skipForwardSeconds * 1000L
@@ -126,7 +130,7 @@ class PlaybackService : MediaSessionService() {
                 skips = s.skips
             }
         }
-        session = MediaSession.Builder(this, SkipPlayer()).setCallback(Callback()).setSessionActivity(openApp()).build()
+        session = MediaLibrarySession.Builder(this, SkipPlayer(), Callback()).setSessionActivity(openApp()).build()
     }
 
     /**
@@ -150,6 +154,25 @@ class PlaybackService : MediaSessionService() {
         override fun seekBack() = skip(SkipReport.Kind.SKIP_BACK, (currentPosition - backMs).coerceAtLeast(0))
 
         override fun seekForward() = skip(SkipReport.Kind.SKIP_FORWARD, currentPosition + forwardMs)
+
+        /*
+         * A headset's next and previous buttons (and the notification's and Android Auto's) skip forward and back, by
+         * the times in the settings: never to the next episode or to the start (the owner, 2026-12-13). Next in the app
+         * ends the episode by a move to its end. The commands are always on, so that a headset's buttons reach here.
+         */
+        override fun seekToNext() = seekForward()
+
+        override fun seekToNextMediaItem() = seekForward()
+
+        override fun seekToPrevious() = seekBack()
+
+        override fun seekToPreviousMediaItem() = seekBack()
+
+        override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().buildUpon().apply {
+            SKIP_COMMANDS.forEach(::add)
+        }.build()
+
+        override fun isCommandAvailable(command: Int) = command in SKIP_COMMANDS || super.isCommandAvailable(command)
 
         /**
          * A move to a place: the seek bar, or "Go back" after a skip. Every controller's moves come through this player:
@@ -182,14 +205,49 @@ class PlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
-    private inner class Callback : MediaSession.Callback {
+    /** The app's screens, the notification, a headset and Android Auto, which also browses the app's lists ([CarLibrary]). */
+    private inner class Callback : MediaLibrarySession.Callback {
+        private val library by lazy { CarLibrary(container) }
+
+        /** The episode of an item: its id, or for a voice search (Android Auto), the episode that the search finds. */
+        private suspend fun idOf(item: MediaItem): Long? = item.episodeId ?: item.requestMetadata.searchQuery?.let { library.search(it) }
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> =
+            // The system asks for the recent root to resume play after a restart: it holds the episode that played last.
+            Futures.immediateFuture(LibraryResult.ofItem(if (params?.isRecent == true) library.recent else library.root, params))
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
+            val all = library.children(parentId)
+            val from = (page.toLong() * pageSize).coerceAtMost(all.size.toLong()).toInt()
+            LibraryResult.ofItemList(all.subList(from, minOf(all.size, from + pageSize)), params)
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
+            library.item(mediaId)?.let { LibraryResult.ofItem(it, null) } ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+        }
+
         /** The screen sends only the episode's id. The service makes the item, from the file or the feed's address. */
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = scope.future {
-            mediaItems.mapNotNull { item -> item.episodeId?.let { itemFor(container, it)?.mediaItems?.first() } }.toMutableList()
+            mediaItems.mapNotNull { item -> idOf(item)?.let { itemFor(container, it)?.mediaItems?.first() } }.toMutableList()
         }
 
         override fun onSetMediaItems(
@@ -199,7 +257,7 @@ class PlaybackService : MediaSessionService() {
             startIndex: Int,
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
-            val items = mediaItems.firstNotNullOfOrNull { it.episodeId }?.let { itemFor(container, it) } ?: nothing()
+            val items = mediaItems.firstNotNullOfOrNull { idOf(it) }?.let { itemFor(container, it) } ?: nothing()
             // A start that the screen gives (Play from the start) wins over the saved place.
             if (startPositionMs == C.TIME_UNSET) items else MediaSession.MediaItemsWithStartPosition(items.mediaItems, 0, startPositionMs)
         }
@@ -227,7 +285,7 @@ class PlaybackService : MediaSessionService() {
         c.queue.startPlaying(episode)
         val show = c.db.shows().get(episode.showId)
         currentShow = show
-        ads = show?.ads ?: AdSettings(find = false, insertion = AdSettings.Insertion.OFF)
+        ads = show?.ads ?: NO_SCAN
         // Read here too: the settings' first value can come after a headset's play starts the service.
         skips = c.settings.current().skips
         exo.playbackParameters = exo.playbackParameters.withSpeed(show?.speed ?: c.settings.current().speed)
@@ -292,9 +350,30 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         private const val WATCH_MS = 250L
+
+        /** The commands that skip: a headset's next and previous buttons are among them. */
+        private val SKIP_COMMANDS = intArrayOf(
+            Player.COMMAND_SEEK_BACK,
+            Player.COMMAND_SEEK_FORWARD,
+            Player.COMMAND_SEEK_TO_NEXT,
+            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+        )
+
+        /** No show yet: nothing is skipped. */
+        private val NO_SCAN = AdSettings(AdSettings.Insertion.OFF, AdSettings.Scan.NONE)
         private const val SAVE_EVERY = 20
 
         private fun nothing() = MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0)
+
+        /** An episode as the player, the notification and Android Auto describe it. */
+        fun episodeMetadata(episode: EpisodeEntity, show: ShowEntity?): MediaMetadata.Builder = MediaMetadata.Builder()
+            .setTitle(episode.title)
+            .setArtist(show?.title)
+            .setAlbumTitle(show?.title)
+            .setArtworkUri((episode.imageUrl ?: show?.imageUrl)?.toUri())
+            .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
 
         /** The item for an episode, from its file when downloaded, else its address, and the place to start. */
         suspend fun itemFor(c: AppContainer, episodeId: Long): MediaSession.MediaItemsWithStartPosition? {
@@ -302,13 +381,7 @@ class PlaybackService : MediaSessionService() {
             val show = c.db.shows().get(episode.showId)
             val file = episode.filePath?.let(::File)?.takeIf { episode.download == DownloadState.DONE && it.exists() }
             val uri = file?.let(Uri::fromFile) ?: episode.audioUrl.toUri()
-            val metadata = MediaMetadata.Builder()
-                .setTitle(episode.title)
-                .setArtist(show?.title)
-                .setAlbumTitle(show?.title)
-                .setArtworkUri((episode.imageUrl ?: show?.imageUrl)?.toUri())
-                .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
-                .build()
+            val metadata = episodeMetadata(episode, show).build()
             val item = MediaItem.Builder().setMediaId(episodeId.toString()).setUri(uri).setMediaMetadata(metadata).build()
             return MediaSession.MediaItemsWithStartPosition(listOf(item), 0, episode.positionMs)
         }

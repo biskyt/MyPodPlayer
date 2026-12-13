@@ -1,18 +1,18 @@
 package com.biskyt.mypodplayer.analysis
 
 import com.biskyt.mypodplayer.core.ads.AdSettings
+import com.biskyt.mypodplayer.core.ads.AdvertFinder
 import com.biskyt.mypodplayer.core.ads.Chapters
 import com.biskyt.mypodplayer.core.ads.Compare
 import com.biskyt.mypodplayer.core.ads.Cue
 import com.biskyt.mypodplayer.core.ads.Fingerprint
 import com.biskyt.mypodplayer.core.ads.Id3
+import com.biskyt.mypodplayer.core.ads.LightScan
 import com.biskyt.mypodplayer.core.ads.Mp3Frames
 import com.biskyt.mypodplayer.core.ads.Repeated
-import com.biskyt.mypodplayer.core.ads.SearchArea
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.core.ads.SegmentKind
 import com.biskyt.mypodplayer.core.ads.Segments
-import com.biskyt.mypodplayer.core.ads.SponsorFinder
 import com.biskyt.mypodplayer.core.ads.Transcript
 import com.biskyt.mypodplayer.data.EpisodeEntity
 import com.biskyt.mypodplayer.data.PodDatabase
@@ -34,10 +34,12 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 /**
- * Finds the parts of a downloaded episode to skip, with the finders that its show has turned on. The compare (the ad
- * insertion choice "Detect") checks the whole episode. The other finders work only in the show's search area. The
- * cheap finders run first: the compare of MP3 frames (no decoding), then chapters, then the show's known clips, then
- * the words. A finder that fails is noted, and the others still run.
+ * Finds the parts of a downloaded episode to skip, at its show's scan level (`AdSettings.Scan`, the owner, 2026-12-13).
+ * The cheap finders run first: the compare of "Detect" (MP3 frames, no decoding, the whole episode), then, from the
+ * audio scan up, the chapters, the show's learnt intro and outro and YAMNet's music map. The light scan transcribes
+ * the start, the end and the areas round the music and the compare's finds ([LightScan]); the full scan transcribes
+ * all of it. The advert classifier then judges the transcript phrase by phrase ([AdvertFinder]). A finder that fails
+ * is noted, and the others still run.
  */
 class Analyzer(
     private val db: PodDatabase,
@@ -49,10 +51,12 @@ class Analyzer(
     private val whisperOn: suspend () -> Boolean,
     /** The speech model that the user chose (Settings › Speech model). */
     private val speechModel: suspend () -> SpeechModel,
-    /** Starts a model's download (on Wi-Fi), when a scan needs it and it is not on the phone yet. */
-    private val fetchModel: (SpeechModel) -> Unit,
+    /** Starts a model's download (on Wi-Fi): a speech model, or the sound and text models, when a scan needs it. */
+    private val fetchModel: (ModelFiles) -> Unit,
     /** The NPU model did not start: from now on, the app uses the CPU model. */
     private val npuFailed: suspend () -> Unit,
+    /** The sound and text models of the scans. */
+    private val scanModels: ScanModels,
 ) {
     /** [transcript] is the words that the scan read, when it read any: the app can keep them. */
     data class Outcome(val segments: List<Segment>, val notes: List<String>, val transcript: List<Cue>? = null)
@@ -66,32 +70,10 @@ class Analyzer(
             val file = File(episode.filePath ?: error("Not downloaded"))
             val duration = AudioDecoder.durationMs(file) ?: episode.durationMs ?: error("Length not known")
             db.episodes().setDuration(episode.id, duration)
-            val settings = show.ads
-            val area = settings.searchArea
-            val found = mutableListOf<Segment>()
-            var transcript: List<Cue>? = null
             val notes = mutableListOf<String>()
-            // Each step gets a way to say how far it is, from 0 to 1: its share of the whole ring.
-            val compare = listOfNotNull<Pair<String, suspend ((Float) -> Unit) -> List<Segment>>>(
-                if (settings.insertion == AdSettings.Insertion.DETECT) "Compare" to { _ -> compare(episode, file) } else null,
-            )
-            val finders = if (!settings.find) {
-                emptyList()
-            } else {
-                listOfNotNull<Pair<String, suspend ((Float) -> Unit) -> List<Segment>>>(
-                    "Chapters" to { _ -> chapters(episode, file, duration) },
-                    if (settings.introOutro) "Intro and outro" to { _ -> repeated(episode, show, file, duration) } else null,
-                    if (settings.transcribe) {
-                        "Read transcript" to
-                            { part -> words(episode, file, area, duration, part, notes).also { transcript = it }.let(SponsorFinder::find) }
-                    } else {
-                        null
-                    },
-                )
-            }
-            // The compare checks the whole episode: it is cheap. "Where to look" limits only the other finders.
-            val compareSteps = compare.map { it.first }.toSet()
-            val steps = compare + finders
+            val found = mutableListOf<Segment>()
+            val run = ScanRun(episode, show, file, duration, notes)
+            val steps = run.steps()
             val job = coroutineContext.job
             log("Scan of \"${episode.title}\" (${show.title}) starts: ${steps.joinToString { it.first }}")
             steps.forEach { (name, block) ->
@@ -107,12 +89,17 @@ class Analyzer(
                 val result = runCatching { block(part) }
                 val seconds = seconds(start)
                 result.onSuccess {
-                    found += if (name in compareSteps) it else it.filter { s -> area.contains(s, duration) }
+                    found += it
                     notes += "$name: ${it.size} found, $seconds"
                 }.onFailure {
                     // A stop from WorkManager ends the whole analysis, not only this step.
                     if (it is CancellationException) {
                         log("$name stopped by Android after $seconds")
+                        throw it
+                    }
+                    // A model that is not on the phone yet: the whole scan waits for its download.
+                    if (it is ModelNotReady) {
+                        log("$name waits: ${it.message}")
                         throw it
                     }
                     notes += "$name: failed after $seconds: ${it.message ?: it.javaClass.simpleName}"
@@ -121,8 +108,51 @@ class Analyzer(
             }
             log("Scan of \"${episode.title}\" ends")
             progress("Done", 1f)
-            Outcome(Segments.merge(found), notes, transcript)
+            Outcome(Segments.merge(found), notes, run.transcript)
         }
+
+    /** One scan's steps and what they pass on: the compare's finds and the music map, for the light scan. */
+    private inner class ScanRun(
+        private val episode: EpisodeEntity,
+        private val show: ShowEntity,
+        private val file: File,
+        private val duration: Long,
+        private val notes: MutableList<String>,
+    ) {
+        private val compared = mutableListOf<Segment>()
+        var transcript: List<Cue>? = null
+            private set
+
+        /**
+         * The steps of the show's scan level, cheapest first. Each gets a way to say how far it is, from 0 to 1. The
+         * compare checks the whole episode first: it is cheap, and the light scan transcribes round what it finds.
+         */
+        fun steps(): List<Pair<String, suspend ((Float) -> Unit) -> List<Segment>>> = buildList {
+            val ads = show.ads
+            if (ads.insertion == AdSettings.Insertion.DETECT) add("Compare" to { _ -> compare(episode, file).also { compared += it } })
+            if (ads.scan >= AdSettings.Scan.AUDIO) {
+                add("Chapters" to { _ -> chapters(episode, file, duration) })
+                add("Intro and outro" to { _ -> repeated(episode, show, file, duration) })
+            }
+            if (ads.transcribes) add("Read transcript" to { part -> adverts(part) })
+        }
+
+        /**
+         * YAMNet's music map (the light scan's areas, and a clue for the classifier), the transcript of the scan's
+         * ranges, then the classifier's finds in it.
+         */
+        private suspend fun adverts(part: (Float) -> Unit): List<Segment> = withModels {
+            val music = scanModels.music(file, duration) { part(it * MUSIC_SHARE) }
+            val ranges = if (show.ads.scan == AdSettings.Scan.FULL) listOf(0L..duration) else LightScan.ranges(duration, music, compared)
+            val transcriptPart = { done: Float -> part(MUSIC_SHARE + done * (TRANSCRIPT_SHARE - MUSIC_SHARE)) }
+            val cues = words(episode, file, ranges, transcriptPart, notes).also { transcript = it }
+            scanModels.finder().use { f ->
+                f.adverts.find(cues, AdvertFinder.Episode(show.title, episode.title, episode.description, music)) {
+                    part(TRANSCRIPT_SHARE + it * (1 - TRANSCRIPT_SHARE))
+                }
+            }
+        }
+    }
 
     private suspend fun chapters(episode: EpisodeEntity, file: File, duration: Long): List<Segment> {
         val fromFeed = episode.chaptersUrl?.let { url -> withContext(Dispatchers.IO) { Chapters.parseJson(http.text(url)) } }.orEmpty()
@@ -214,17 +244,15 @@ class Analyzer(
     }
 
     /**
-     * The words: the feed's transcript if it has a timed one, else a transcript that Whisper makes on the phone, of the
-     * search area only. The note says where Whisper ran: on the NPU or the CPU.
+     * The words: the feed's transcript if it has a timed one, else a transcript that Whisper makes on the phone, of
+     * [ranges] only. The note says where Whisper ran: on the NPU or the CPU.
      */
-    @Suppress("LongParameterList")
     private suspend fun words(
         episode: EpisodeEntity,
         file: File,
-        area: SearchArea,
-        duration: Long,
+        ranges: List<LongRange>,
         part: (Float) -> Unit,
-        notes: MutableList<String>,
+        notes: MutableList<String>
     ): List<Cue> {
         val url = episode.transcriptUrl
         val type = episode.transcriptType.orEmpty()
@@ -235,13 +263,13 @@ class Analyzer(
             else -> {
                 val first = speechModel()
                 val (model, done) = try {
-                    first to transcribe(file, area, duration, first, part)
+                    first to transcribe(file, ranges, first, part)
                 } catch (e: NpuNotStarted) {
                     // From now on, and for this scan too: the CPU model.
                     npuFailed()
                     notes += e.message.orEmpty()
                     val cpu = speechModel()
-                    cpu to transcribe(file, area, duration, cpu, part)
+                    cpu to transcribe(file, ranges, cpu, part)
                 }
                 notes += "${model.label} ran on the ${done.engine}"
                 done.cues
@@ -251,16 +279,34 @@ class Analyzer(
     }
 
     /** Transcribes with [model], once it is on the phone. Until then, the scan fails and the model downloads on Wi-Fi. */
-    private fun transcribe(file: File, area: SearchArea, duration: Long, model: SpeechModel, part: (Float) -> Unit) =
-        if (whisper.ready(model)) {
-            // The transcript is most of the scan's time: its progress moves the ring. One scan runs at a time.
-            whisper.transcribe(file, area.ranges(duration), model, progress = part)
-        } else {
-            fetchModel(model)
-            error("${model.label} is not on the phone yet. It downloads on Wi-Fi")
+    private fun transcribe(file: File, ranges: List<LongRange>, model: SpeechModel, part: (Float) -> Unit) = if (whisper.ready(model)) {
+        // The transcript is most of the scan's time: its progress moves the ring. One scan runs at a time.
+        whisper.transcribe(file, ranges, model, progress = part)
+    } else {
+        fetchModel(whisper.files(model))
+        throw ModelNotReady("${model.label} is not on the phone yet. It downloads on Wi-Fi")
+    }
+
+    /** Runs [block] once the sound and text models are on the phone. Until then, the step fails and they download on Wi-Fi. */
+    private inline fun <T> withModels(block: () -> T): T {
+        if (!scanModels.ready()) {
+            fetchModel(scanModels)
+            throw ModelNotReady("${scanModels.label} are not on the phone yet. They download on Wi-Fi")
         }
+        return block()
+    }
 
     private companion object {
         const val MAX_TAG = 16 shl 20
+
+        /** The shares of the "Read transcript" step: the music map, then the transcript, then the classifier. */
+        const val MUSIC_SHARE = 0.1f
+        const val TRANSCRIPT_SHARE = 0.9f
     }
 }
+
+/**
+ * A model that a scan needs is not on the phone yet: its download has started (on Wi-Fi). The scan waits, and
+ * `ModelWorker` starts the waiting scans when the download ends. A scan saved with a failure note would never run again.
+ */
+class ModelNotReady(message: String) : Exception(message)

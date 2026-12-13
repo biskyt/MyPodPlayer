@@ -241,6 +241,17 @@ interface EpisodeDao {
     @Query("SELECT * FROM episode WHERE id = :id")
     suspend fun get(id: Long): EpisodeEntity?
 
+    @Query("SELECT * FROM episode WHERE id IN (:ids)")
+    suspend fun getAll(ids: List<Long>): List<EpisodeEntity>
+
+    /** The newest unplayed episode whose title has [words], for a voice search. */
+    @Query("SELECT * FROM episode WHERE played = 0 AND title LIKE '%' || :words || '%' ORDER BY publishedAt DESC LIMIT 1")
+    suspend fun newestUnplayedTitled(words: String): EpisodeEntity?
+
+    /** A show's newest unplayed episodes, for Android Auto's lists. */
+    @Query("SELECT * FROM episode WHERE showId = :showId AND played = 0 ORDER BY publishedAt DESC LIMIT :limit")
+    suspend fun newestUnplayed(showId: Long, limit: Int): List<EpisodeEntity>
+
     @Query("SELECT * FROM episode WHERE id = :id")
     fun observe(id: Long): Flow<EpisodeEntity?>
 

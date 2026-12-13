@@ -6,7 +6,7 @@ import org.junit.Test
 class SpeechModelTest {
     @Test
     fun theSnapdragon8Gen3UsesTheNpuModel() {
-        assertEquals(SpeechModel.QUALCOMM_BASE, SpeechModel.forPhone("SM8650", npuFailed = false))
+        assertEquals(SpeechModel.QUALCOMM_TINY, SpeechModel.forPhone("SM8650", npuFailed = false))
     }
 
     @Test

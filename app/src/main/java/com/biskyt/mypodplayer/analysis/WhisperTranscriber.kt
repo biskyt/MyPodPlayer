@@ -12,6 +12,7 @@ import com.biskyt.mypodplayer.core.whisper.WhisperModel
 import com.biskyt.mypodplayer.core.whisper.WhisperText
 import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.ui.clock
+import com.biskyt.mypodplayer.work.Jobs
 import java.io.File
 import kotlinx.coroutines.CancellationException
 
@@ -20,23 +21,19 @@ import kotlinx.coroutines.CancellationException
  * are made on the phone. Each model has a fixed version of its files, so that a change on the host never breaks the
  * app.
  */
-class WhisperFiles(context: Context, val model: SpeechModel) {
-    val dir = File(context.filesDir, "whisper-${model.name.lowercase()}")
+class WhisperFiles(context: Context, val model: SpeechModel) : ModelFiles {
+    override val dir = File(context.filesDir, "whisper-${model.name.lowercase()}")
+    override val label get() = model.label
+    override val key get() = Jobs.modelWork(model)
 
-    /**
-     * A file of the model: its name, its address and its size, which a whole download must have. A zip has
-     * [unpacked]: the files to take out of it, with their sizes. The zip goes once they are out.
-     */
-    data class Part(val name: String, val url: String, val bytes: Long, val unpacked: Map<String, Long> = emptyMap())
-
-    val parts: List<Part> = when (model) {
+    override val parts: List<ModelFiles.Part> = when (model) {
         SpeechModel.WHISPER_TINY_EN -> listOf(
-            Part(ENCODER, "$HF_TINY_EN/onnx/encoder_model.onnx", 32_904_992),
-            Part(DECODER, "$HF_TINY_EN/onnx/decoder_model_merged_int8.onnx", 30_718_858),
-            Part(VOCAB, "$HF_TINY_EN/vocab.json", 999_186),
+            ModelFiles.Part(ENCODER, "$HF_TINY_EN/onnx/encoder_model.onnx", 32_904_992),
+            ModelFiles.Part(DECODER, "$HF_TINY_EN/onnx/decoder_model_merged_int8.onnx", 30_718_858),
+            ModelFiles.Part(VOCAB, "$HF_TINY_EN/vocab.json", 999_186),
         )
         // Qualcomm's release v0.55.0, built with QNN 2.42: the app's QNN runtime is 2.42 too. Later releases need 2.50.
-        SpeechModel.QUALCOMM_BASE -> qualcomm("whisper_base", 180_643_085, qnnFiles(1_556, 49_459_200, 4_483, 151_855_104))
+        SpeechModel.QUALCOMM_TINY -> qualcomm("whisper_tiny", 105_721_734, qnnFiles(1_136, 19_869_696, 3_163, 97_161_216))
     }
 
     /** The four files in one of Qualcomm's zips, with their sizes. */
@@ -49,7 +46,7 @@ class WhisperFiles(context: Context, val model: SpeechModel) {
 
     /** One of Qualcomm's zips for the Snapdragon 8 Gen 3, and the multilingual word list of OpenAI's Whisper. */
     private fun qualcomm(name: String, zip: Long, unpacked: Map<String, Long>) = listOf(
-        Part(
+        ModelFiles.Part(
             "qualcomm.zip",
             "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/$name/releases/v0.55.0/" +
                 "$name-precompiled_qnn_onnx-float-qualcomm_snapdragon_8gen3.zip",
@@ -57,23 +54,12 @@ class WhisperFiles(context: Context, val model: SpeechModel) {
             unpacked = unpacked,
         ),
         // The multilingual word list of OpenAI's Whisper.
-        Part(VOCAB, "https://huggingface.co/openai/whisper-base/resolve/e37978b90ca9030d5170a5c07aadb050351a65bb/vocab.json", 835_550),
+        ModelFiles.Part(
+            VOCAB,
+            "https://huggingface.co/openai/whisper-base/resolve/e37978b90ca9030d5170a5c07aadb050351a65bb/vocab.json",
+            835_550
+        ),
     )
-
-    val totalBytes get() = parts.sumOf { it.bytes }
-
-    fun file(name: String) = File(dir, name)
-
-    fun file(part: Part) = file(part.name)
-
-    /** True when each file is there, whole. */
-    fun ready() = parts.all { isWhole(it) }
-
-    fun isWhole(part: Part) = if (part.unpacked.isEmpty()) {
-        file(part).length() == part.bytes
-    } else {
-        part.unpacked.all { (name, size) -> file(name).length() == size }
-    }
 
     companion object {
         const val ENCODER = "encoder_model.onnx"
@@ -88,7 +74,7 @@ class WhisperFiles(context: Context, val model: SpeechModel) {
 }
 
 /**
- * Makes timed transcripts with a speech model: Qualcomm's Whisper-Base on the NPU ([QnnWhisperModel]), or Whisper
+ * Makes timed transcripts with a speech model: Qualcomm's Whisper-Tiny on the NPU ([QnnWhisperModel]), or Whisper
  * tiny.en on the CPU ([OrtWhisperModel]).
  */
 class WhisperTranscriber(
@@ -96,7 +82,9 @@ class WhisperTranscriber(
     private val files: Map<SpeechModel, WhisperFiles>,
     private val log: (String) -> Unit,
 ) {
-    fun ready(model: SpeechModel) = files.getValue(model).ready()
+    fun ready(model: SpeechModel) = files(model).ready()
+
+    fun files(model: SpeechModel): WhisperFiles = files.getValue(model)
 
     /** A transcript, and where its model ran: "NPU", "NPU and CPU" or "CPU". */
     data class Transcribed(val cues: List<Cue>, val engine: String)
@@ -150,7 +138,7 @@ class WhisperTranscriber(
                         vocab
                     )
                 }
-                SpeechModel.QUALCOMM_BASE ->
+                SpeechModel.QUALCOMM_TINY ->
                     whisper(QnnWhisperModel(f.file(WhisperFiles.QNN_ENCODER), f.file(WhisperFiles.QNN_DECODER)), vocab)
             }
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {

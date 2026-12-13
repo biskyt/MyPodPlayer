@@ -1,6 +1,17 @@
 # Changelog
 
 ## 0.1.0 (not released)
+- A headset's next and previous buttons skip forward and back.
+- The headset's play button resumes the last episode, also after a long break.
+- Voice search plays a podcast by its name, in the car or on the phone.
+- Android Auto: play Up next or any podcast in the car, with the same skips.
+- Each podcast has four scan choices: no scan, audio, light or full.
+- The light scan transcribes only the start, the end and the likely ad breaks.
+- A new advert finder judges the transcript phrase by phrase, with the episode's description.
+- Skips start and end at the pauses between sentences.
+- Self promotion is a skip choice of its own, on by default, with one beep.
+- Scans use the faster Whisper-Tiny on the phone's NPU.
+- Podcasts that use plain http, such as the BBC's, download again.
 - A podcast's page and its settings show the company that hosts it, such as Acast or Megaphone.
 - Prevent ad insertion is one choice: ask the provider, detect and remove, or off.
 - Test ad insertion compares three copies asked without ads, then suggests Ask or Detect.

@@ -2,11 +2,10 @@ package com.biskyt.mypodplayer.data
 
 import androidx.test.core.app.ApplicationProvider
 import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.ads.Skips
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -27,7 +26,7 @@ class SkipSettingsTest {
     @Test
     fun aShowSavedWithItsAdvertsPlayingHasItsScanOff() {
         val converters = Converters()
-        assertFalse(converters.textToAds("""{"find":true,"skipAds":false}""").find)
-        assertTrue(converters.textToAds("""{"find":true,"skipSponsors":true}""").find)
+        assertEquals(AdSettings.Scan.NONE, converters.textToAds("""{"find":true,"skipAds":false}""").scan)
+        assertEquals(AdSettings.Scan.LIGHT, converters.textToAds("""{"find":true,"skipSponsors":true}""").scan)
     }
 }
