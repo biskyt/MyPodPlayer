@@ -13,9 +13,10 @@ import okhttp3.Request
 
 /**
  * The second-download test (2026-12-13): which way of making the second download gives other adverts. For each
- * episode of advert test 2, the first copy uses the lab's user agent. Then five second copies:
- * the current way, the same connection with the same agent, a new connection at once, and a new connection after
- * 60 s with each agent. For each, it says whether the copy is the same byte for byte, and else which parts differ.
+ * episode of advert test 2, the first copy uses the lab's user agent. Then six second copies, one after another:
+ * the same connection with the same agent, a new connection at once with each agent, and a new connection with
+ * another agent after a wait of 10, 30 and 60 s. For each, it says whether the copy is the same byte for byte, and
+ * else which parts of the audio differ.
  */
 class DownloadTest(
     private val context: Context,
@@ -86,13 +87,13 @@ class DownloadTest(
 
     private companion object {
         const val LAB = "SpeechLab/0.1 (MyPodPlayer test app)"
-        const val WAIT_MS = 60_000L
         val WAYS = listOf(
-            Way("1 now: same connection, at once, AntennaPod agent (the current way)", false, 0, AdvertTest.OTHER_APP),
-            Way("2: same connection, at once, same agent", false, 0, LAB),
-            Way("3: new connection, at once, same agent", true, 0, LAB),
-            Way("4: new connection, after 60 s, same agent", true, WAIT_MS, LAB),
-            Way("5: new connection, after 60 s, AntennaPod agent", true, WAIT_MS, AdvertTest.OTHER_APP),
+            Way("1: same connection, at once, same agent", false, 0, LAB),
+            Way("2: new connection, at once, same agent", true, 0, LAB),
+            Way("3: new connection, at once, AntennaPod agent (advert test 2's way)", true, 0, AdvertTest.OTHER_APP),
+            Way("4: new connection, after 10 s, AntennaPod agent", true, 10_000, AdvertTest.OTHER_APP),
+            Way("5: new connection, after 30 s, AntennaPod agent", true, 30_000, AdvertTest.OTHER_APP),
+            Way("6: new connection, after 60 s, AntennaPod agent", true, 60_000, AdvertTest.OTHER_APP),
         )
     }
 }

@@ -41,6 +41,5 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.core.ktx)
     implementation("org.tensorflow:tensorflow-lite:2.16.1")
-    implementation("com.google.mlkit:genai-prompt:1.0.0")
     implementation(libs.coroutines.android)
 }

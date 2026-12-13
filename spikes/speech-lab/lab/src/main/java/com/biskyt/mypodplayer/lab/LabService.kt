@@ -12,7 +12,6 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import java.io.File
 
 /**
  * Runs a test in a foreground service, with a wake lock and a Wi-Fi lock, so that it goes on with the screen off or
@@ -24,13 +23,12 @@ class LabService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running) return START_NOT_STICKY
         running = true
-        val action = intent?.action
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Speech lab", NotificationManager.IMPORTANCE_LOW))
         val note = { text: String, ongoing: Boolean ->
             Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(TITLES[action] ?: "Speech lab")
+                .setContentTitle("Speech lab")
                 .setContentText(text)
                 .setOngoing(ongoing)
                 .setOnlyAlertOnce(true)
@@ -59,17 +57,13 @@ class LabService : Service() {
                     manager.notify(NOTE, note(line.take(NOTE_TEXT), true))
                 }
             }
-            val file = runCatching { when (action) {
-                    ADVERTS -> lab.runAdverts()
-                    DOWNLOADS -> lab.runDownloads()
-                    else -> lab.run()
-                } }.getOrNull()
-            report = file
+            val saved = runCatching { lab.run() }.getOrNull()
+            report = saved
             running = false
             wake.release()
             wifi.release()
             stopForeground(STOP_FOREGROUND_DETACH)
-            manager.notify(NOTE, note(if (file != null) "Finished: open the lab to share the report" else "Stopped", false))
+            manager.notify(NOTE, note(if (saved != null) "Finished: saved to $saved" else "Stopped", false))
             listener?.invoke("")
             stopSelf()
         }.start()
@@ -77,10 +71,6 @@ class LabService : Service() {
     }
 
     companion object {
-        const val ADVERTS = "adverts"
-        const val ALL = "all"
-        const val DOWNLOADS = "downloads"
-        private val TITLES = mapOf(ADVERTS to "Advert test", DOWNLOADS to "Second-download test")
         private const val CHANNEL = "lab"
         private const val NOTE = 1
         private const val NOTE_MS = 2_000L
@@ -90,7 +80,8 @@ class LabService : Service() {
         @Volatile var running = false
             private set
 
-        @Volatile var report: File? = null
+        /** Where the last report was saved in the Download folder. */
+        @Volatile var report: String? = null
             private set
 
         /** Each line, for the screen while it is open. Called on the test's thread. */
@@ -98,6 +89,6 @@ class LabService : Service() {
 
         val log = StringBuilder()
 
-        fun start(context: Context, action: String) = context.startForegroundService(Intent(context, LabService::class.java).setAction(action))
+        fun start(context: Context) = context.startForegroundService(Intent(context, LabService::class.java))
     }
 }
