@@ -19,7 +19,7 @@ import kotlin.math.sqrt
 /**
  * The second advert test (2026-12-13): episodes that the first test did not have, from the owner's five shows and from
  * five other shows. For each episode it writes the raw data, so that the methods are tried afterwards on a computer:
- * the reference adverts from a second download, Qualcomm's Whisper-Base and Whisper-Tiny transcripts (each line with
+ * the reference adverts from a second download, Qualcomm's Whisper-Tiny transcript on the NPU (each line with
  * its times), YAMNet's mark and the loudness for each second, and what each step cost.
  */
 class AdvertTest(
@@ -38,11 +38,11 @@ class AdvertTest(
         var cpuMs = 0L
     }
 
-    fun run(base: File, tiny: File, yamnetFile: File) {
+    fun run(tiny: File, yamnetFile: File) {
         prepareNpu()
-        QnnWhisperModel(File(base, "encoder.onnx"), File(base, "decoder.onnx")).use { b ->
+        run {
             QnnWhisperModel(File(tiny, "encoder.onnx"), File(tiny, "decoder.onnx")).use { t ->
-                val vocab = File(base, "vocab.json").readText()
+                val vocab = File(tiny, "vocab.json").readText()
                 val yamnet = Yamnet(yamnetFile)
                 for (show in SHOWS) {
                     val episode = runCatching { episode(show) }.getOrElse {
@@ -51,7 +51,6 @@ class AdvertTest(
                         null
                     } ?: continue
                     val models = listOf(
-                        Model("B", Whisper(b, WhisperText.parse(vocab, b.tokens))),
                         Model("T", Whisper(t, WhisperText.parse(vocab, t.tokens))),
                     )
                     try {

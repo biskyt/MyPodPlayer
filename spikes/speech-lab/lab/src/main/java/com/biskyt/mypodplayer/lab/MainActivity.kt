@@ -30,7 +30,7 @@ class MainActivity : Activity() {
         text = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(24, 24, 24, 24) }
         scroll = ScrollView(this).apply { addView(text) }
         val run = Button(this).apply { this.text = "Run all tests" }
-        val adverts = Button(this).apply { this.text = "Advert test 2: 10 new episodes, two speech models (about 3 hours)" }
+        val adverts = Button(this).apply { this.text = "Advert test 2: 10 new episodes, Whisper-Tiny (about 1 hour)" }
         share = Button(this).apply { this.text = "Share the report" }
         buttons = listOf(run, adverts)
         run.setOnClickListener { begin(LabService.ALL) }

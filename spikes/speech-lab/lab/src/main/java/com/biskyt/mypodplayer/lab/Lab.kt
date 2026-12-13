@@ -198,11 +198,11 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
     fun runAdverts(): File {
         line("Advert test, ${LocalDateTime.now()}")
         line("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
-        line("Raw data for each episode: Reference (ms), Marks (YAMNet, 1 s each), Loud (dB, 1 s each), B and T lines (Whisper-Base and -Tiny: start ms, end ms, text).")
+        line("Raw data for each episode: Reference (ms), Marks (YAMNet, 1 s each), Loud (dB, 1 s each), T lines (Whisper-Tiny: start ms, end ms, text).")
         try {
-            for (m in listOf(Model.QUALCOMM_BASE, Model.QUALCOMM_TINY)) if (!downloads.ready(m)) downloads.fetch(m)
+            if (!downloads.ready(Model.QUALCOMM_TINY)) downloads.fetch(Model.QUALCOMM_TINY)
             AdvertTest(context, downloads, measure, ::line, summary) { prepare(Setup.APP_PATH) }
-                .run(downloads.dir(Model.QUALCOMM_BASE), downloads.dir(Model.QUALCOMM_TINY), yamnetModel())
+                .run(downloads.dir(Model.QUALCOMM_TINY), yamnetModel())
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             line("The run stopped: ${e.javaClass.simpleName}: ${e.message}")
         }
