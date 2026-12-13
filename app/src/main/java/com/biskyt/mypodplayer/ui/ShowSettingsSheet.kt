@@ -271,7 +271,9 @@ private fun AdInsertionButton(container: AppContainer, show: ShowEntity) {
         when (result) {
             AdInsertionCheck.Verdict.ASKING_WORKS -> "Asked not to insert ads, the provider gave the same file each time."
             AdInsertionCheck.Verdict.INSERTED -> "The provider puts different ads into each copy, also when asked not to."
-            AdInsertionCheck.Verdict.UNKNOWN -> "The test cannot tell: fewer than two copies came, or the file is not MP3 and the sizes are the same."
+            AdInsertionCheck.Verdict.UNKNOWN ->
+                "The test cannot tell: fewer than two copies came, " +
+                    "or the file is not MP3 and the sizes are the same."
         },
     )
     val best = result.best ?: return
