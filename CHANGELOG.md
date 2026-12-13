@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 (not released)
+- Settings that you did not change now follow the app's new defaults.
 - A new look: a dark design with the playing show's colours behind every screen.
 - Now playing shows the adverts in colour on the seek bar, and the next episode at the bottom.
 - An episode's page has one Play button, four short actions, and the rest under More.

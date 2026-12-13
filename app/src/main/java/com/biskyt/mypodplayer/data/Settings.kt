@@ -1,7 +1,9 @@
 package com.biskyt.mypodplayer.data
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -49,90 +51,135 @@ data class Settings(
     val npuFailedFor: Long = 0,
 )
 
-private val Context.store: DataStore<Preferences> by preferencesDataStore(name = "settings")
+private val Context.store: DataStore<Preferences> by preferencesDataStore(
+    name = "settings",
+    produceMigrations = { listOf(KeepOnlyChoices) },
+)
+
+private val json = Json { ignoreUnknownKeys = true }
+
+/** The defaults, made once: each save compares with them. */
+private val defaults = Settings()
+private val defaultShowDefaults = json.encodeToString(defaults.showDefaults)
+
+private object Keys {
+    val hour = intPreferencesKey("check_hour")
+    val minute = intPreferencesKey("check_minute")
+    val wifi = booleanPreferencesKey("wifi_only")
+    val charging = booleanPreferencesKey("analyse_while_charging")
+    val deletePlayed = booleanPreferencesKey("delete_played")
+
+    // A new key in build 13: every save before it wrote the old default (15 s) under "skip_back".
+    val back = intPreferencesKey("skip_back_s")
+    val forward = intPreferencesKey("skip_forward")
+    val speed = floatPreferencesKey("speed")
+    val whisper = booleanPreferencesKey("whisper")
+    val showDefaults = stringPreferencesKey("show_defaults")
+    val skipBleep = booleanPreferencesKey("skip_bleep")
+    val skipAdverts = booleanPreferencesKey("skip_adverts")
+    val skipIntros = booleanPreferencesKey("skip_intros")
+    val skipOutros = booleanPreferencesKey("skip_outros")
+    val hidePlayed = booleanPreferencesKey("hide_played")
+    val keepTranscripts = booleanPreferencesKey("keep_transcripts")
+    val npuFailedFor = longPreferencesKey("npu_failed_for")
+
+    /** Keys of settings that are gone or renamed: skip back's old key, the speech model, the NPU flag, the old Whisper switch and the country (the phone's own, read each time). */
+    val retired = listOf(
+        intPreferencesKey("skip_back"),
+        stringPreferencesKey("speech_model"),
+        booleanPreferencesKey("npu_failed"),
+        booleanPreferencesKey("speech_on_device"),
+        stringPreferencesKey("country"),
+    )
+}
 
 class SettingsRepository(private val context: Context) {
-    private val json = Json { ignoreUnknownKeys = true }
-
-    private object Keys {
-        val hour = intPreferencesKey("check_hour")
-        val minute = intPreferencesKey("check_minute")
-        val wifi = booleanPreferencesKey("wifi_only")
-        val charging = booleanPreferencesKey("analyse_while_charging")
-        val deletePlayed = booleanPreferencesKey("delete_played")
-
-        // A new key for the new default (10 s, the owner, 2026-12-13): every save wrote the old default (15 s).
-        val back = intPreferencesKey("skip_back_s")
-        val forward = intPreferencesKey("skip_forward")
-        val speed = floatPreferencesKey("speed")
-        val whisper = booleanPreferencesKey("whisper")
-        val country = stringPreferencesKey("country")
-        val showDefaults = stringPreferencesKey("show_defaults")
-        val skipBleep = booleanPreferencesKey("skip_bleep")
-        val skipAdverts = booleanPreferencesKey("skip_adverts")
-        val skipIntros = booleanPreferencesKey("skip_intros")
-        val skipOutros = booleanPreferencesKey("skip_outros")
-        val hidePlayed = booleanPreferencesKey("hide_played")
-        val keepTranscripts = booleanPreferencesKey("keep_transcripts")
-        val npuFailedFor = longPreferencesKey("npu_failed_for")
-    }
-
     val settings: Flow<Settings> = context.store.data.map(::read)
-
-    private fun read(p: Preferences): Settings {
-        val d = Settings()
-        return Settings(
-            checkTime = DailyTime(p[Keys.hour] ?: d.checkTime.hour, p[Keys.minute] ?: d.checkTime.minute),
-            wifiOnly = p[Keys.wifi] ?: d.wifiOnly,
-            analyseWhileCharging = p[Keys.charging] ?: d.analyseWhileCharging,
-            deletePlayed = p[Keys.deletePlayed] ?: d.deletePlayed,
-            skipBackSeconds = p[Keys.back] ?: d.skipBackSeconds,
-            skipForwardSeconds = p[Keys.forward] ?: d.skipForwardSeconds,
-            speed = p[Keys.speed] ?: d.speed,
-            whisper = p[Keys.whisper] ?: d.whisper,
-            country = p[Keys.country] ?: d.country,
-            skipBleep = p[Keys.skipBleep] ?: d.skipBleep,
-            skips = readSkips(p, d.skips),
-            hidePlayed = p[Keys.hidePlayed] ?: d.hidePlayed,
-            keepTranscripts = p[Keys.keepTranscripts] ?: d.keepTranscripts,
-            npuFailedFor = p[Keys.npuFailedFor] ?: d.npuFailedFor,
-            showDefaults =
-            p[Keys.showDefaults]?.let { saved -> runCatching { readDefaults(saved) }.getOrNull() }
-                ?: d.showDefaults,
-        )
-    }
-
-    private fun readDefaults(saved: String) =
-        json.decodeFromString<ShowDefaults>(withoutOff(saved)).let { it.copy(ads = AdSettings.fromSaved(saved, it.ads)) }
-
-    private fun readSkips(p: Preferences, d: Skips) =
-        Skips(p[Keys.skipAdverts] ?: d.adverts, p[Keys.skipIntros] ?: d.intros, p[Keys.skipOutros] ?: d.outros)
 
     suspend fun current(): Settings = settings.first()
 
+    /**
+     * Saves [change]. Only a setting that differs from its default is saved; a setting at its default has no saved
+     * value, so it follows a later change of the default (skip back went from 15 s to 10 s, 2026-12-13).
+     */
     suspend fun update(change: (Settings) -> Settings) {
-        context.store.edit { p ->
-            val new = change(read(p))
-            p[Keys.hour] = new.checkTime.hour
-            p[Keys.minute] = new.checkTime.minute
-            p[Keys.wifi] = new.wifiOnly
-            p[Keys.charging] = new.analyseWhileCharging
-            p[Keys.deletePlayed] = new.deletePlayed
-            p[Keys.back] = new.skipBackSeconds
-            p[Keys.forward] = new.skipForwardSeconds
-            p[Keys.speed] = new.speed
-            p[Keys.whisper] = new.whisper
-            p[Keys.country] = new.country
-            p[Keys.showDefaults] = json.encodeToString(new.showDefaults)
-            p[Keys.skipBleep] = new.skipBleep
-            p[Keys.skipAdverts] = new.skips.adverts
-            p[Keys.skipIntros] = new.skips.intros
-            p[Keys.skipOutros] = new.skips.outros
-            p[Keys.hidePlayed] = new.hidePlayed
-            p[Keys.keepTranscripts] = new.keepTranscripts
-            p[Keys.npuFailedFor] = new.npuFailedFor
-        }
+        context.store.edit { p -> write(p, change(read(p))) }
     }
+
+    /** The names of the saved settings (for tests). */
+    internal suspend fun savedNames(): Set<String> = context.store.data.first().asMap().keys.map { it.name }.toSet()
+}
+
+private fun read(p: Preferences): Settings {
+    val d = defaults
+    return Settings(
+        checkTime = DailyTime(p[Keys.hour] ?: d.checkTime.hour, p[Keys.minute] ?: d.checkTime.minute),
+        wifiOnly = p[Keys.wifi] ?: d.wifiOnly,
+        analyseWhileCharging = p[Keys.charging] ?: d.analyseWhileCharging,
+        deletePlayed = p[Keys.deletePlayed] ?: d.deletePlayed,
+        skipBackSeconds = p[Keys.back] ?: d.skipBackSeconds,
+        skipForwardSeconds = p[Keys.forward] ?: d.skipForwardSeconds,
+        speed = p[Keys.speed] ?: d.speed,
+        whisper = p[Keys.whisper] ?: d.whisper,
+        // The phone's country, read each time: the user does not choose it (Settings says which it is).
+        country = Settings().country,
+        skipBleep = p[Keys.skipBleep] ?: d.skipBleep,
+        skips = readSkips(p),
+        hidePlayed = p[Keys.hidePlayed] ?: d.hidePlayed,
+        keepTranscripts = p[Keys.keepTranscripts] ?: d.keepTranscripts,
+        npuFailedFor = p[Keys.npuFailedFor] ?: d.npuFailedFor,
+        showDefaults = p[Keys.showDefaults]?.let { saved -> runCatching { readDefaults(saved) }.getOrNull() } ?: d.showDefaults,
+    )
+}
+
+private fun readSkips(p: Preferences) = defaults.skips.let { d ->
+    Skips(p[Keys.skipAdverts] ?: d.adverts, p[Keys.skipIntros] ?: d.intros, p[Keys.skipOutros] ?: d.outros)
+}
+
+private fun readDefaults(saved: String) =
+    json.decodeFromString<ShowDefaults>(withoutOff(saved)).let { it.copy(ads = AdSettings.fromSaved(saved, it.ads)) }
+
+/** Writes [new]: each setting only when it differs from its default. Also drops the retired keys. */
+private fun write(p: MutablePreferences, new: Settings) {
+    fun <T> save(key: Preferences.Key<T>, get: (Settings) -> T) = p.put(key, get(new), get(defaults))
+    // The time as one choice: an hour or a minute alone at its default must not follow a new default.
+    val time = new.checkTime != defaults.checkTime
+    p.put(Keys.hour, new.checkTime.hour, if (time) null else defaults.checkTime.hour)
+    p.put(Keys.minute, new.checkTime.minute, if (time) null else defaults.checkTime.minute)
+    save(Keys.wifi) { it.wifiOnly }
+    save(Keys.charging) { it.analyseWhileCharging }
+    save(Keys.deletePlayed) { it.deletePlayed }
+    save(Keys.back) { it.skipBackSeconds }
+    save(Keys.forward) { it.skipForwardSeconds }
+    save(Keys.speed) { it.speed }
+    save(Keys.whisper) { it.whisper }
+    save(Keys.skipBleep) { it.skipBleep }
+    save(Keys.skipAdverts) { it.skips.adverts }
+    save(Keys.skipIntros) { it.skips.intros }
+    save(Keys.skipOutros) { it.skips.outros }
+    save(Keys.hidePlayed) { it.hidePlayed }
+    save(Keys.keepTranscripts) { it.keepTranscripts }
+    save(Keys.npuFailedFor) { it.npuFailedFor }
+    p.put(Keys.showDefaults, json.encodeToString(new.showDefaults), defaultShowDefaults)
+    Keys.retired.forEach { p.remove(it) }
+}
+
+private fun <T> MutablePreferences.put(key: Preferences.Key<T>, value: T, default: T?) {
+    if (value == default) remove(key) else this[key] = value
+}
+
+/**
+ * Builds before 13 saved every setting at each save, defaults too, so those values would never follow a new default.
+ * DataStore runs this once, when it opens the settings and finds such values or a retired key.
+ */
+internal object KeepOnlyChoices : DataMigration<Preferences> {
+    private fun tidied(current: Preferences) = current.toMutablePreferences().also { write(it, read(current)) }
+
+    override suspend fun shouldMigrate(currentData: Preferences) = tidied(currentData).asMap() != currentData.asMap()
+
+    override suspend fun migrate(currentData: Preferences): Preferences = tidied(currentData)
+
+    override suspend fun cleanUp() = Unit
 }
 
 /** Saved defaults from an earlier build can have the queue mode "Off", which is gone: it is Rotation now, and the rest stays. */
