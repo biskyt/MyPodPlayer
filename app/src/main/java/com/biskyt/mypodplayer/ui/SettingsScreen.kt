@@ -156,6 +156,8 @@ fun SettingsScreen(container: AppContainer) {
 
             Group("Storage") { StorageRows(container) }
 
+            Group("Backup") { BackupRows(container, s) }
+
             Group("Library") {
                 LinkRow(
                     "Import from Podcast Addict",
@@ -212,19 +214,7 @@ fun SettingsScreen(container: AppContainer) {
             dismissButton = { TextButton(onClick = { pickTime = false }) { Text("Cancel") } },
         )
     }
-    importing?.let { now ->
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text("Importing podcasts") },
-            text = {
-                Column {
-                    Text(now)
-                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 16.dp))
-                }
-            },
-            confirmButton = {},
-        )
-    }
+    importing?.let { now -> Progress("Importing podcasts", now) }
     report?.let { r ->
         AlertDialog(
             onDismissRequest = { report = null },

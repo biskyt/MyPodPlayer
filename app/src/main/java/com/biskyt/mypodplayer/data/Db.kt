@@ -120,6 +120,22 @@ data class EpisodeEntity(
 @Entity(tableName = "queue")
 data class QueueEntry(@PrimaryKey val episodeId: Long, val position: Int)
 
+/** What a backup keeps of an episode (no description: the feed gives it again). */
+data class EpisodeState(
+    val id: Long,
+    val showId: Long,
+    val guid: String,
+    val title: String,
+    val audioUrl: String,
+    val publishedAt: Long,
+    val durationMs: Long?,
+    val played: Boolean,
+    val positionMs: Long,
+    val playedAt: Long?,
+    val download: DownloadState,
+    val segments: List<Segment>,
+)
+
 /** What the queue and the downloads need of an episode. */
 data class EpisodeBrief(
     val id: Long,
@@ -216,6 +232,9 @@ interface ShowDao {
 
     @Query("DELETE FROM show WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM show WHERE subscribed = 1)")
+    suspend fun any(): Boolean
 }
 
 @Dao
@@ -300,12 +319,26 @@ interface EpisodeDao {
     @Query("SELECT COUNT(*) FROM episode e JOIN queue q ON q.episodeId = e.id WHERE e.analysis IN (:states)")
     fun observeQueuedScans(states: List<AnalysisState>): Flow<Int>
 
+    /** The episodes that a backup keeps: with a state of their own (played, a place, deleted, found parts) or in Up next. */
+    @Query(
+        "SELECT id, showId, guid, title, audioUrl, publishedAt, durationMs, played, positionMs, playedAt, download, segments " +
+            "FROM episode WHERE played = 1 OR positionMs > 0 OR download = 'REMOVED' OR segments != '[]' " +
+            "OR id IN (SELECT episodeId FROM queue)",
+    )
+    suspend fun withState(): List<EpisodeState>
+
+    @Query("SELECT id FROM episode WHERE download IN ('QUEUED', 'RUNNING', 'DONE') AND id NOT IN (SELECT episodeId FROM queue)")
+    suspend fun downloadsNotQueued(): List<Long>
+
     /** The episodes that can have files: downloaded, downloading, waiting to, or failed (a part to go on from). */
     @Query("SELECT id FROM episode WHERE download IN ('QUEUED', 'RUNNING', 'DONE', 'FAILED')")
     suspend fun idsWithFiles(): List<Long>
 
     @Query("SELECT id FROM episode WHERE analysis = 'RUNNING'")
     suspend fun scanning(): List<Long>
+
+    @Update
+    suspend fun updateAll(episodes: List<EpisodeEntity>)
 
     @Query("SELECT DISTINCT showId FROM episode WHERE id IN (:ids)")
     suspend fun showIdsOf(ids: List<Long>): List<Long>

@@ -1,17 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android's own backup copies only the app's latest backup file to the user's Google account (the owner,
+    2026-12-13). The database, the downloads and the settings file are left out: the backup file holds what a restore
+    needs, and a new install offers to restore it.
+-->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="root" />
-        <exclude domain="file" />
-        <exclude domain="database" />
-        <exclude domain="sharedpref" />
-        <exclude domain="external" />
+        <include domain="file" path="backup/" />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="root" />
-        <exclude domain="file" />
-        <exclude domain="database" />
-        <exclude domain="sharedpref" />
-        <exclude domain="external" />
+        <include domain="file" path="backup/" />
     </device-transfer>
 </data-extraction-rules>

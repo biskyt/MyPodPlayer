@@ -7,6 +7,7 @@ import com.biskyt.mypodplayer.analysis.Analyzer
 import com.biskyt.mypodplayer.analysis.ScanLog
 import com.biskyt.mypodplayer.analysis.WhisperFiles
 import com.biskyt.mypodplayer.analysis.WhisperTranscriber
+import com.biskyt.mypodplayer.backup.AppBackup
 import com.biskyt.mypodplayer.core.queue.CatchUp
 import com.biskyt.mypodplayer.data.AdCheck
 import com.biskyt.mypodplayer.data.AnalysisState
@@ -31,8 +32,10 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -213,6 +216,25 @@ class AppContainer(
     suspend fun removeOldModels() = withContext(Dispatchers.IO) {
         val files = context.filesDir
         (OLD_MODEL_FOLDERS.map { File(files, it) } + File(files, "reports")).forEach { it.deleteRecursively() }
+    }
+
+    /** The step of a restore that runs, for the screen; null when none runs. A backup waits for it. */
+    val restoring = MutableStateFlow<String?>(null)
+
+    /** Each restore's outcome, for a message. */
+    val restored = MutableSharedFlow<String>(extraBufferCapacity = 1)
+
+    /**
+     * Restores [backup] in the app's own scope, so that it ends even when the screen turns or the Fold opens. One
+     * restore at a time.
+     */
+    fun startRestore(backup: AppBackup) {
+        if (!restoring.compareAndSet(null, "Starting…")) return
+        scope.launch {
+            val outcome = runCatching { AppBackup.restore(this@AppContainer, backup) { restoring.value = it } }
+            restoring.value = null
+            restored.tryEmit(outcome.fold({ it.text() }, { "The restore did not work: ${it.message}" }))
+        }
     }
 
     /**

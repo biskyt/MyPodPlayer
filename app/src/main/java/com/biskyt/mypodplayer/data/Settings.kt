@@ -19,6 +19,7 @@ import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /** The app's own settings. Each show's settings are in its database row. */
@@ -49,7 +50,11 @@ data class Settings(
      * transcripts use the CPU model until the app is updated. 0: no failure.
      */
     val npuFailedFor: Long = 0,
+    /** How often the app makes a backup by itself (the owner, 2026-12-13). */
+    val backupEvery: BackupSchedule = BackupSchedule.DAILY,
 )
+
+enum class BackupSchedule(val days: Int) { OFF(0), DAILY(1), WEEKLY(7) }
 
 private val Context.store: DataStore<Preferences> by preferencesDataStore(
     name = "settings",
@@ -82,6 +87,13 @@ private object Keys {
     val hidePlayed = booleanPreferencesKey("hide_played")
     val keepTranscripts = booleanPreferencesKey("keep_transcripts")
     val npuFailedFor = longPreferencesKey("npu_failed_for")
+    val backupEvery = stringPreferencesKey("backup_every")
+
+    /** The names of every setting that this build has: a restore takes only these. Add each new key here. */
+    val names = listOf(
+        hour, minute, wifi, charging, deletePlayed, back, forward, speed, whisper, showDefaults, skipBleep, skipAdverts,
+        skipIntros, skipOutros, hidePlayed, keepTranscripts, backupEvery,
+    ).map { it.name }.toSet()
 
     /** Keys of settings that are gone or renamed: skip back's old key, the speech model, the NPU flag, the old Whisper switch and the country (the phone's own, read each time). */
     val retired = listOf(
@@ -106,6 +118,25 @@ class SettingsRepository(private val context: Context) {
         context.store.edit { p -> write(p, change(read(p))) }
     }
 
+    /** The saved settings as they are stored, for a backup. A fact about this phone (its NPU) is left out. */
+    suspend fun saved(): List<SavedSetting> = context.store.data.first().asMap()
+        .filterKeys { it.name != Keys.npuFailedFor.name }
+        .mapNotNull { (key, value) -> SavedSetting.of(key.name, value) }
+
+    /**
+     * Replaces the settings with a backup's: only the settings that this build has, and only values that read. Then
+     * the normal rules apply (values at their defaults go). This phone's NPU fact stays.
+     */
+    suspend fun restore(saved: List<SavedSetting>) {
+        context.store.edit { p ->
+            val npu = p[Keys.npuFailedFor]
+            p.clear()
+            saved.filter { it.name in Keys.names }.forEach { it.putIn(p) }
+            npu?.let { p[Keys.npuFailedFor] = it }
+            write(p, read(p))
+        }
+    }
+
     /** The names of the saved settings (for tests). */
     internal suspend fun savedNames(): Set<String> = context.store.data.first().asMap().keys.map { it.name }.toSet()
 }
@@ -128,6 +159,7 @@ private fun read(p: Preferences): Settings {
         hidePlayed = p[Keys.hidePlayed] ?: d.hidePlayed,
         keepTranscripts = p[Keys.keepTranscripts] ?: d.keepTranscripts,
         npuFailedFor = p[Keys.npuFailedFor] ?: d.npuFailedFor,
+        backupEvery = BackupSchedule.entries.firstOrNull { it.name == p[Keys.backupEvery] } ?: d.backupEvery,
         showDefaults = p[Keys.showDefaults]?.let { saved -> runCatching { readDefaults(saved) }.getOrNull() } ?: d.showDefaults,
     )
 }
@@ -160,6 +192,7 @@ private fun write(p: MutablePreferences, new: Settings) {
     save(Keys.hidePlayed) { it.hidePlayed }
     save(Keys.keepTranscripts) { it.keepTranscripts }
     save(Keys.npuFailedFor) { it.npuFailedFor }
+    save(Keys.backupEvery) { it.backupEvery.name }
     p.put(Keys.showDefaults, json.encodeToString(new.showDefaults), defaultShowDefaults)
     Keys.retired.forEach { p.remove(it) }
 }
@@ -204,5 +237,31 @@ enum class SpeechModel(val label: String, val onNpu: Boolean) {
 
         /** The model for a phone with [chip]. After the NPU failed ([npuFailed]), the CPU model. */
         fun forPhone(chip: String?, npuFailed: Boolean) = if (chip == NPU_CHIP && !npuFailed) QUALCOMM_BASE else WHISPER_TINY_EN
+    }
+}
+
+/** One saved setting, as text, for a backup: its key, its type and its value. */
+@Serializable
+data class SavedSetting(val name: String, val type: Char, val value: String) {
+    fun putIn(p: MutablePreferences) {
+        when (type) {
+            // A value that does not read (a hand edit, a later type) is left out, not a failed restore.
+            'b' -> value.toBooleanStrictOrNull()?.let { p[booleanPreferencesKey(name)] = it }
+            'i' -> value.toIntOrNull()?.let { p[intPreferencesKey(name)] = it }
+            'l' -> value.toLongOrNull()?.let { p[longPreferencesKey(name)] = it }
+            'f' -> value.toFloatOrNull()?.let { p[floatPreferencesKey(name)] = it }
+            's' -> p[stringPreferencesKey(name)] = value
+        }
+    }
+
+    companion object {
+        fun of(name: String, value: Any): SavedSetting? = when (value) {
+            is Boolean -> SavedSetting(name, 'b', value.toString())
+            is Int -> SavedSetting(name, 'i', value.toString())
+            is Long -> SavedSetting(name, 'l', value.toString())
+            is Float -> SavedSetting(name, 'f', value.toString())
+            is String -> SavedSetting(name, 's', value)
+            else -> null
+        }
     }
 }

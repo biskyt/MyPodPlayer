@@ -16,11 +16,14 @@ import androidx.work.workDataOf
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.PodApp
 import com.biskyt.mypodplayer.analysis.WhisperFiles
+import com.biskyt.mypodplayer.backup.AppBackup
+import com.biskyt.mypodplayer.backup.BackupFiles
 import com.biskyt.mypodplayer.core.ads.SegmentSource
 import com.biskyt.mypodplayer.core.ads.Segments
 import com.biskyt.mypodplayer.core.ads.Transcript
 import com.biskyt.mypodplayer.core.schedule.DailyTime
 import com.biskyt.mypodplayer.data.AnalysisState
+import com.biskyt.mypodplayer.data.BackupSchedule
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.HttpException
@@ -102,6 +105,21 @@ class Jobs(private val context: Context) {
         work.enqueueUniqueWork(modelWork(model), ExistingWorkPolicy.KEEP, request)
     }
 
+    /** Makes a backup every [schedule]'s days, or never. */
+    fun scheduleBackup(schedule: BackupSchedule, changed: Boolean) {
+        if (schedule == BackupSchedule.OFF) {
+            work.cancelUniqueWork(BACKUP)
+            return
+        }
+        val request = PeriodicWorkRequestBuilder<BackupWorker>(schedule.days.toLong(), TimeUnit.DAYS)
+            .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
+            .build()
+        val policy = if (changed) ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE else ExistingPeriodicWorkPolicy.KEEP
+        work.enqueueUniquePeriodicWork(BACKUP, policy, request)
+    }
+
+    fun backUpNow() = work.enqueueUniqueWork(BACKUP_NOW, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<BackupWorker>().build())
+
     fun checkNow() {
         val request = OneTimeWorkRequestBuilder<RefreshWorker>().setConstraints(network().build()).build()
         work.enqueueUniqueWork("check-now", ExistingWorkPolicy.KEEP, request)
@@ -112,6 +130,8 @@ class Jobs(private val context: Context) {
 
         const val SCANS = "scans"
         const val DAILY = "daily-check"
+        const val BACKUP = "backup"
+        const val BACKUP_NOW = "backup-now"
         const val MODEL_NAME = "model"
 
         /** The download of one speech model. */
@@ -471,5 +491,17 @@ class ModelWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
 
     private companion object {
         const val MAX_MODEL_TRIES = 3
+    }
+}
+
+/** Makes a backup and saves it (`BackupFiles`). */
+class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val c = applicationContext.container
+        // A new install with nothing yet must not write over the backup that Android brought back.
+        // During a restore, a backup would hold half of it.
+        if (c.restoring.value != null || !c.db.shows().any()) return Result.success()
+        BackupFiles.save(applicationContext, AppBackup.make(c))
+        return Result.success()
     }
 }

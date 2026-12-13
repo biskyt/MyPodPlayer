@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import androidx.room.withTransaction
 import com.biskyt.mypodplayer.AppContainer
+import com.biskyt.mypodplayer.backup.openOrThrow
 import com.biskyt.mypodplayer.core.feed.Opml
 import com.biskyt.mypodplayer.data.EpisodeEntity
 import java.io.File
@@ -156,7 +157,7 @@ object PodcastAddict {
 
     suspend fun importFile(context: Context, container: AppContainer, uri: Uri, onShow: (String) -> Unit): ImportReport {
         val backup = withContext(Dispatchers.IO) {
-            val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
+            val input = context.openOrThrow(uri)
             val file = input.use { extract(it, context.cacheDir) }
             try {
                 read(file)
@@ -172,7 +173,7 @@ object PodcastAddict {
 object OpmlFiles {
     suspend fun import(context: Context, container: AppContainer, uri: Uri, onShow: (String) -> Unit): ImportReport {
         val entries = withContext(Dispatchers.IO) {
-            context.contentResolver.openInputStream(uri)?.use(Opml::parse) ?: throw IOException("Cannot open the file")
+            context.openOrThrow(uri).use(Opml::parse)
         }
         val (added, failed) = subscribeAll(container, entries.mapIndexed { i, e -> i.toLong() to e }, addNewest = true, onShow)
         return ImportReport(added.size, failed, 0, 0, 0, 0)
@@ -189,7 +190,7 @@ object OpmlFiles {
  * Subscribes to many feeds, [PARALLEL] at a time. Gives the app's show id for each key that worked, and the titles of
  * the feeds that could not be read.
  */
-private suspend fun subscribeAll(
+internal suspend fun subscribeAll(
     container: AppContainer,
     feeds: List<Pair<Long, Opml.Entry>>,
     addNewest: Boolean,

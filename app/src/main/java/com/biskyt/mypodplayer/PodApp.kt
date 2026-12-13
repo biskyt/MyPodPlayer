@@ -19,7 +19,9 @@ open class PodApp : Application() {
     /** Tests leave this out, and schedule the check themselves where they need it. */
     protected open fun startDailyCheck() {
         container.scope.launch {
-            container.jobs.scheduleDailyCheck(container.settings.current().checkTime, changed = false)
+            val s = container.settings.current()
+            container.jobs.scheduleDailyCheck(s.checkTime, changed = false)
+            container.jobs.scheduleBackup(s.backupEvery, changed = false)
             container.resumeUnfinished()
         }
     }

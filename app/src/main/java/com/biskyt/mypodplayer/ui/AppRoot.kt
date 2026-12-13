@@ -164,6 +164,8 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
                 }
             }
         }
+        RestoreOffer(container)
+        RestoreProgress(container, message)
         about?.let { row -> AboutCheck(row) { about = null } }
     }
 }

@@ -42,4 +42,17 @@ class SettingsSaveTest {
         assertEquals(setOf("wifi_only"), tidied.asMap().keys.map { it.name }.toSet())
         assertFalse(KeepOnlyChoices.shouldMigrate(tidied))
     }
+
+    @Test
+    fun aRestoreTakesOnlyKnownSettingsThatRead() = runBlocking {
+        settings.restore(
+            listOf(
+                SavedSetting("skip_back_s", 'i', "20"),
+                SavedSetting("skip_forward", 'i', "30.0"),
+                SavedSetting("a_later_setting", 's', "x"),
+            ),
+        )
+        assertEquals(20, settings.current().skipBackSeconds)
+        assertEquals(setOf("skip_back_s"), settings.savedNames())
+    }
 }
