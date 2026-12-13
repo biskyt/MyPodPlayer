@@ -195,6 +195,25 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
     }
 
     /** The advert test on whole episodes of five shows: its own report. */
+    /** The second-download test: which way of making the second copy gives other adverts. */
+    fun runDownloads(): File {
+        line("Second-download test, ${LocalDateTime.now()}")
+        line("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
+        try {
+            val adverts = AdvertTest(context, downloads, measure, ::line, summary) {}
+            DownloadTest(context, http, adverts, ::line, summary).run()
+        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+            line("The run stopped: ${e.javaClass.simpleName}: ${e.message}")
+        }
+        line("")
+        line("== Summary")
+        summary.forEach(::line)
+        return File(context.filesDir, "reports/download-test.txt").apply {
+            parentFile?.mkdirs()
+            writeText(report.toString())
+        }
+    }
+
     fun runAdverts(): File {
         line("Advert test, ${LocalDateTime.now()}")
         line("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")

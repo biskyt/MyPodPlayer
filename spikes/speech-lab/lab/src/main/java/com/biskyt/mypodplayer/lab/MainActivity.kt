@@ -31,10 +31,12 @@ class MainActivity : Activity() {
         scroll = ScrollView(this).apply { addView(text) }
         val run = Button(this).apply { this.text = "Run all tests" }
         val adverts = Button(this).apply { this.text = "Advert test 2: 10 new episodes, Whisper-Tiny (about 1 hour)" }
+        val copies = Button(this).apply { this.text = "Second-download test: 10 episodes, 6 copies each (about 20 min)" }
         share = Button(this).apply { this.text = "Share the report" }
-        buttons = listOf(run, adverts)
+        buttons = listOf(run, adverts, copies)
         run.setOnClickListener { begin(LabService.ALL) }
         adverts.setOnClickListener { begin(LabService.ADVERTS) }
+        copies.setOnClickListener { begin(LabService.DOWNLOADS) }
         share.setOnClickListener {
             val file = LabService.report ?: return@setOnClickListener
             val uri = FileProvider.getUriForFile(this, "$packageName.files", file)

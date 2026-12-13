@@ -65,7 +65,7 @@ class AdvertTest(
     }
 
     /** The episode after the [Show.skip] newest of 20 minutes or more. */
-    private fun episode(show: Show): Pair<String, String>? {
+    fun episode(show: Show): Pair<String, String>? {
         val feed = File(context.cacheDir, "feed.xml")
         downloads.download(show.feed, feed)
         return ITEM.findAll(feed.readText()).mapNotNull { m ->
@@ -143,7 +143,7 @@ class AdvertTest(
     }
 
     /** The parts that differ between two downloads, or null when the files are the same. */
-    private fun reference(a: File, b: File): List<Segment>? {
+    fun reference(a: File, b: File): List<Segment>? {
         if (a.length() == b.length() && hash(a).contentEquals(hash(b))) return null
         return Compare.mp3(Mp3Frames.read(a.readBytes()), Mp3Frames.read(b.readBytes()), secondFromStart = true, secondToEnd = true)
     }

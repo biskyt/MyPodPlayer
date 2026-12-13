@@ -24,13 +24,13 @@ class LabService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running) return START_NOT_STICKY
         running = true
-        val adverts = intent?.action == ADVERTS
+        val action = intent?.action
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Speech lab", NotificationManager.IMPORTANCE_LOW))
         val note = { text: String, ongoing: Boolean ->
             Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(if (adverts) "Advert test" else "Speech lab")
+                .setContentTitle(TITLES[action] ?: "Speech lab")
                 .setContentText(text)
                 .setOngoing(ongoing)
                 .setOnlyAlertOnce(true)
@@ -59,7 +59,11 @@ class LabService : Service() {
                     manager.notify(NOTE, note(line.take(NOTE_TEXT), true))
                 }
             }
-            val file = runCatching { if (adverts) lab.runAdverts() else lab.run() }.getOrNull()
+            val file = runCatching { when (action) {
+                    ADVERTS -> lab.runAdverts()
+                    DOWNLOADS -> lab.runDownloads()
+                    else -> lab.run()
+                } }.getOrNull()
             report = file
             running = false
             wake.release()
@@ -75,6 +79,8 @@ class LabService : Service() {
     companion object {
         const val ADVERTS = "adverts"
         const val ALL = "all"
+        const val DOWNLOADS = "downloads"
+        private val TITLES = mapOf(ADVERTS to "Advert test", DOWNLOADS to "Second-download test")
         private const val CHANNEL = "lab"
         private const val NOTE = 1
         private const val NOTE_MS = 2_000L
