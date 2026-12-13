@@ -296,6 +296,17 @@ interface EpisodeDao {
     @Query("UPDATE episode SET download = 'QUEUED', downloadedBytes = 0, filePath = NULL WHERE id IN (:ids)")
     suspend fun setDownloadsWaiting(ids: List<Long>)
 
+    /** How many episodes in Up next are in [states] of their scan. */
+    @Query("SELECT COUNT(*) FROM episode e JOIN queue q ON q.episodeId = e.id WHERE e.analysis IN (:states)")
+    fun observeQueuedScans(states: List<AnalysisState>): Flow<Int>
+
+    /** The episodes that can have files: downloaded, downloading, waiting to, or failed (a part to go on from). */
+    @Query("SELECT id FROM episode WHERE download IN ('QUEUED', 'RUNNING', 'DONE', 'FAILED')")
+    suspend fun idsWithFiles(): List<Long>
+
+    @Query("SELECT id FROM episode WHERE analysis = 'RUNNING'")
+    suspend fun scanning(): List<Long>
+
     @Query("SELECT DISTINCT showId FROM episode WHERE id IN (:ids)")
     suspend fun showIdsOf(ids: List<Long>): List<Long>
 
@@ -353,6 +364,9 @@ interface EpisodeDao {
 interface QueueDao {
     @Query("SELECT q.episodeId, e.showId FROM queue q JOIN episode e ON e.id = q.episodeId ORDER BY q.position")
     suspend fun items(): List<QueueItem>
+
+    @Query("SELECT episodeId FROM queue ORDER BY position")
+    fun observeIds(): Flow<List<Long>>
 
     @Query("DELETE FROM queue")
     suspend fun clear()

@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -16,22 +17,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.NavigateNext
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -51,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,86 +63,157 @@ import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.data.EpisodeRow
 import com.biskyt.mypodplayer.data.Settings
 import com.biskyt.mypodplayer.player.PlayerConnection
+import com.biskyt.mypodplayer.ui.theme.CARD_ALPHA
+import com.biskyt.mypodplayer.ui.theme.Glass
 import com.biskyt.mypodplayer.ui.theme.segmentColour
 import kotlinx.coroutines.flow.flowOf
 
-/** The full player: art, the seek bar with the found parts, and the controls. */
+/**
+ * The full player (design 4, board 5): the art, the seek bar with the found parts in colour, the controls with Next as
+ * an icon, a row of small actions, and the next episode in Up next.
+ */
 @Composable
 fun PlayerScreen(container: AppContainer, connection: PlayerConnection, onClose: (() -> Unit)?) {
     val player by connection.player.collectAsState()
     val e = rememberRow(container, player.episodeId)
     val settings by container.settings.settings.collectAsState(initial = null)
     val sleepAt by connection.sleepAt.collectAsState()
+    val openEpisode = LocalOpenEpisode.current
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (onClose != null) {
-            IconButton(onClick = onClose, modifier = Modifier.align(Alignment.Start)) {
-                Icon(Icons.Rounded.KeyboardArrowDown, "Close the player")
-            }
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onClose != null) RoundIconButton(Icons.Rounded.KeyboardArrowDown, "Close the player", onClose)
+            Text(
+                "Playing from Up next",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f),
+            )
+            if (onClose != null) Spacer(Modifier.size(44.dp))
         }
         if (e == null) {
             Text("Nothing is playing", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(32.dp))
             return@Column
         }
-        Spacer(Modifier.weight(0.5f))
-        Surface(shape = MaterialTheme.shapes.large, shadowElevation = 12.dp, modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth()) {
-            Art(e.art, 360.dp, Modifier.fillMaxWidth().aspectRatio(1f), corner = 28.dp)
+        Spacer(Modifier.height(12.dp))
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            shadowElevation = 16.dp,
+            modifier = Modifier.weight(1f, fill = false).widthIn(max = 340.dp).aspectRatio(1f),
+        ) {
+            Art(e.art, 340.dp, Modifier.fillMaxSize(), corner = 28.dp)
         }
-        Spacer(Modifier.height(24.dp))
-        Text(e.showTitle, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        Text(
-            e.title,
-            style = MaterialTheme.typography.titleLarge,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 4.dp),
-        )
         Spacer(Modifier.height(20.dp))
+        Column(Modifier.fillMaxWidth()) {
+            Text(e.showTitle, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+            Text(
+                e.title,
+                style = MaterialTheme.typography.headlineSmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
         val duration = player.durationMs.takeIf { it > 0 } ?: e.durationMs ?: 0
         SeekBar(player.positionMs, duration, e.segments) { connection.seekTo(it) }
         Row(Modifier.fillMaxWidth()) {
-            Text(clock(player.positionMs), style = MaterialTheme.typography.labelMedium)
+            Text(clock(player.positionMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
-            Text("-" + clock(duration - player.positionMs), style = MaterialTheme.typography.labelMedium)
+            Text(
+                "-" + clock(duration - player.positionMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        SegmentChips(e.segments, player.positionMs) { connection.seekTo(it) }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(16.dp))
         val s = settings ?: Settings()
         val back = s.skipBackSeconds * 1000L
         val forward = s.skipForwardSeconds * 1000L
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            SpeedButton(player.speed) { connection.setSpeed(it) }
             IconButton(onClick = { connection.skip(-back) }, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Rounded.Replay10, "Back ${back / 1000} seconds", Modifier.size(36.dp))
+                Icon(Icons.Rounded.Replay10, "Back ${back / 1000} seconds", Modifier.size(34.dp))
             }
             FilledIconButton(
                 onClick = { connection.toggle() },
-                modifier = Modifier.size(84.dp),
+                modifier = Modifier.size(80.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary),
             ) {
                 Icon(
                     if (player.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     if (player.playing) "Pause" else "Play",
-                    Modifier.size(44.dp)
+                    Modifier.size(40.dp),
                 )
             }
             IconButton(onClick = { connection.skip(forward) }, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Rounded.Forward30, "Forward ${forward / 1000} seconds", Modifier.size(36.dp))
+                Icon(Icons.Rounded.Forward30, "Forward ${forward / 1000} seconds", Modifier.size(34.dp))
+            }
+            IconButton(onClick = { connection.finish() }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Rounded.SkipNext, "Next episode", Modifier.size(30.dp))
             }
         }
         Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SpeedButton(player.speed) { connection.setSpeed(it) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SleepButton(sleepAt) { connection.sleepIn(it) }
-            TextButton(onClick = { connection.seekTo(0) }) { Text("Start again") }
-            TextButton(onClick = { connection.finish() }) {
-                Icon(Icons.AutoMirrored.Rounded.NavigateNext, null)
-                Text("Next")
+            SmallAction(Icons.Rounded.Replay, "Start again") { connection.seekTo(0) }
+            SmallAction(Icons.AutoMirrored.Rounded.Notes, "Details") {
+                openEpisode(e.id)
+                onClose?.invoke()
             }
         }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(12.dp))
+        NextUp(container, e.id) { id ->
+            openEpisode(id)
+            onClose?.invoke()
+        }
+    }
+}
+
+/** A small round button with an icon only, on the screen's colours. */
+@Composable
+fun RoundIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    FilledTonalIconButton(
+        onClick = onClick,
+        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Glass),
+    ) { Icon(icon, label) }
+}
+
+/** One of the player's small actions: an icon and a short label on a pill. */
+@Composable
+private fun SmallAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Glass),
+    ) {
+        Icon(icon, null, Modifier.size(16.dp))
+        Text(label, modifier = Modifier.padding(start = 6.dp), maxLines = 1)
+    }
+}
+
+/** The episode that plays after [playingId], as a card: a tap opens its details. */
+@Composable
+private fun NextUp(container: AppContainer, playingId: Long, onOpen: (Long) -> Unit) {
+    // The queue's own rule, so that the card shows the episode that plays next.
+    val nextId by remember(playingId) { container.queue.observeNextAfter(playingId) }.collectAsState(initial = null)
+    val next = rememberRow(container, nextId) ?: return
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = CARD_ALPHA),
+        modifier = Modifier.fillMaxWidth().clickable { onOpen(next.id) },
+    ) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Art(next.art, 40.dp, corner = 10.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text("Next", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(next.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -189,29 +263,6 @@ fun SeekBar(positionMs: Long, durationMs: Long, segments: List<Segment>, onSeek:
     }
 }
 
-/** A chip for each found part: tap it to go there, or past it if the player is in it. */
-@Composable
-private fun SegmentChips(segments: List<Segment>, positionMs: Long, onSeek: (Long) -> Unit) {
-    if (segments.isEmpty()) return
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-        items(segments) { s ->
-            val inside = positionMs in s.startMs until s.endMs
-            AssistChip(
-                onClick = { onSeek(if (inside) s.endMs else s.startMs) },
-                label = { Text(if (inside) "Skip ${kindName(s.kind).lowercase()}" else "${kindName(s.kind)} ${clock(s.startMs)}") },
-                leadingIcon = { Surface(color = segmentColour(s.kind), shape = CircleShape, modifier = Modifier.size(10.dp)) {} },
-                colors = if (inside) {
-                    AssistChipDefaults.assistChipColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer
-                    )
-                } else {
-                    AssistChipDefaults.assistChipColors()
-                },
-            )
-        }
-    }
-}
-
 @Composable
 private fun SpeedButton(speed: Float, onSpeed: (Float) -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -232,10 +283,8 @@ private fun SpeedButton(speed: Float, onSpeed: (Float) -> Unit) {
 private fun SleepButton(sleepAt: Long?, onSleep: (Int?) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }) {
-            Icon(Icons.Rounded.Bedtime, null, Modifier.size(18.dp))
-            if (sleepAt != null) Text(" ${((sleepAt - System.currentTimeMillis()) / 60_000).coerceAtLeast(1)} min")
-        }
+        val label = sleepAt?.let { "${((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(1)} min" } ?: "Sleep"
+        SmallAction(Icons.Rounded.Bedtime, label) { open = true }
         DropdownMenu(open, { open = false }) {
             listOf(5, 15, 30, 45, 60).forEach { m ->
                 DropdownMenuItem(text = { Text("$m minutes") }, onClick = {
@@ -294,7 +343,7 @@ fun MiniPlayer(container: AppContainer, connection: PlayerConnection, onOpen: ()
 
 /** The playing episode's row: its title, show, art, length and found parts. */
 @Composable
-private fun rememberRow(container: AppContainer, id: Long?): EpisodeRow? {
+internal fun rememberRow(container: AppContainer, id: Long?): EpisodeRow? {
     val row by remember(id) { id?.let { container.db.episodes().observeRow(it) } ?: flowOf(null) }.collectAsState(initial = null)
     return row
 }

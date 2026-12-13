@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,7 +46,8 @@ import com.biskyt.mypodplayer.core.queue.QueueMode
 fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> Unit) {
     val shows by remember { container.db.shows().observeSubscribed() }.collectAsState(initial = null)
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Your podcasts") }) },
+        containerColor = Color.Transparent,
+        topBar = { TopAppBar(title = { Text("Your podcasts") }, colors = clearBarColors()) },
         floatingActionButton = {
             ExtendedFloatingActionButton(onClick = onAdd, icon = { Icon(Icons.Rounded.Add, null) }, text = { Text("Add podcasts") })
         },

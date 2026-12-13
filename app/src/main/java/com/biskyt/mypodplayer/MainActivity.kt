@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
             container.scope.launch {
                 container.queueAllDownloads()
                 container.removeOldModels()
+                container.removeLeftovers()
             }
         }
     }

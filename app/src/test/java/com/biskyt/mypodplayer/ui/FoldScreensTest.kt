@@ -80,6 +80,23 @@ class FoldScreensTest {
         shoot("folded-up-next")
         compose.onNodeWithText("Downloading", substring = true).performClick()
         shoot("folded-up-next-downloading")
+        compose.onNodeWithText("All").performClick()
+        compose.onNodeWithText("No Such Thing As The Longest", substring = true).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Play next")).fetchSemanticsNodes().isNotEmpty() }
+        shoot("folded-episode")
+        compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Back"))[0].performClick()
+        compose.onAllNodes(androidx.compose.ui.test.hasText("Settings"))[0].performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Advert scans")).fetchSemanticsNodes().isNotEmpty() }
+        shoot("folded-settings")
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h720dp-xhdpi")
+    fun unfoldedSideways() {
+        data()
+        compose.setContent { AppRoot(app.container, PlayerConnection(app)) }
+        compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Phil Ellis")).fetchSemanticsNodes().isNotEmpty() }
+        shoot("unfolded-sideways-up-next")
     }
 
     @Test

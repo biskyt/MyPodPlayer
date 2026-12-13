@@ -67,6 +67,7 @@ fun ShowScreen(
     val s = show ?: return
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
+            colors = clearBarColors(),
             title = { Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
             actions = { IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Tune, "Podcast Settings") } },

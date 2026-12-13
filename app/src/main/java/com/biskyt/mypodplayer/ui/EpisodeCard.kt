@@ -46,8 +46,13 @@ import com.biskyt.mypodplayer.data.EpisodeRow
 import com.biskyt.mypodplayer.ui.theme.segmentColour
 
 /** One action in an episode's menu. */
-/** One entry of an episode's menu. [toShow] is true for the action that opens the episode's podcast. */
-data class EpisodeAction(val label: String, val toShow: Boolean = false, val run: () -> Unit)
+/**
+ * One entry of an episode's menu. [role] marks the entries that the episode's page shows as its own buttons; the rest
+ * go in its More sheet.
+ */
+data class EpisodeAction(val label: String, val role: Role = Role.OTHER, val run: () -> Unit) {
+    enum class Role { PLAY_NEXT, SCAN, DOWNLOAD, PLAYED, SCAN_INFO, SHOW, DELETE, OTHER }
+}
 
 /**
  * An episode in a list, in two lines, so that it fits a narrow phone:

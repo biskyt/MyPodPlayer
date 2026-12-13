@@ -7,18 +7,29 @@ import android.provider.Settings as AndroidSettings
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -28,9 +39,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -38,11 +51,13 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.work.WorkManager
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.schedule.DailyTime
+import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.Settings
 import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.importer.ImportReport
 import com.biskyt.mypodplayer.importer.OpmlFiles
 import com.biskyt.mypodplayer.importer.PodcastAddict
+import com.biskyt.mypodplayer.ui.theme.CARD_ALPHA
 import com.biskyt.mypodplayer.work.Jobs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -88,77 +103,69 @@ fun SettingsScreen(container: AppContainer) {
         }
     }
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(title = { Text("Settings") })
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            SectionTitle("Podcasts")
-            TextButton(onClick = { defaults = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Default Podcast Settings") }
-            Hint("The settings that new podcasts start with: order, queue, downloads and adverts.")
+        TopAppBar(title = { Text("Settings") }, colors = clearBarColors())
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            ScansCard(container, s) { pickTime = true }
 
-            SectionTitle("New episodes")
-            Column(Modifier.fillMaxWidth().clickable { pickTime = true }.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                Text("Check for new episodes every day at", style = MaterialTheme.typography.bodyLarge)
-                Text(s.checkTime.toString(), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-            }
-            TextButton(onClick = {
-                container.jobs.checkNow()
-                message("The app checks for new episodes")
-            }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Check now") }
-            SwitchRow("Download on Wi-Fi only", s.wifiOnly) { on -> update { it.copy(wifiOnly = on) } }
-            SwitchRow("Delete played downloads", s.deletePlayed) { on -> update { it.copy(deletePlayed = on) } }
-
-            BackgroundRunning()
-
-            SectionTitle("Advert scans")
-            SwitchRow("Only while charging", s.analyseWhileCharging, "Scans then do not use the battery.") { on ->
-                update { it.copy(analyseWhileCharging = on) }
-            }
-            SwitchRow(
-                "Make transcripts on the phone",
-                s.whisper,
-                "For podcasts with no transcript. Whisper runs on the phone, on its NPU where the app can use it. Nothing leaves the phone.",
-            ) { on -> update { it.copy(whisper = on) } }
-            if (s.whisper) SpeechModelFiles(container, container.speechModel(s))
-            SwitchRow(
-                "Keep transcripts",
-                s.keepTranscripts,
-                "Each scan keeps its transcript with the episode. It goes when the download goes.",
-            ) { on -> update { it.copy(keepTranscripts = on) } }
-            ScanLogButton(container)
-
-            SectionTitle("Skip")
-            SwitchRow("Adverts and sponsor messages", s.skips.adverts) { on -> update { it.copy(skips = it.skips.copy(adverts = on)) } }
-            SwitchRow("Intros", s.skips.intros) { on -> update { it.copy(skips = it.skips.copy(intros = on)) } }
-            SwitchRow("Outros", s.skips.outros) { on -> update { it.copy(skips = it.skips.copy(outros = on)) } }
-            SwitchRow(
-                "Play an audible tone when skipping",
-                s.skipBleep,
-                "One beep for an intro or outro, two for an advert, three for a sponsor message."
-            ) { on ->
-                update { it.copy(skipBleep = on) }
+            Group("Skip") {
+                SwitchRow("Adverts and sponsor messages", s.skips.adverts) { on -> update { it.copy(skips = it.skips.copy(adverts = on)) } }
+                SwitchRow("Intros", s.skips.intros) { on -> update { it.copy(skips = it.skips.copy(intros = on)) } }
+                SwitchRow("Outros", s.skips.outros) { on -> update { it.copy(skips = it.skips.copy(outros = on)) } }
+                SwitchRow(
+                    "Play an audible tone when skipping",
+                    s.skipBleep,
+                    "One beep for an intro or outro, two for an advert, three for a sponsor message.",
+                ) { on -> update { it.copy(skipBleep = on) } }
             }
 
-            SectionTitle("Playback")
-            StepperRow("Skip back", s.skipBackSeconds, 5..60, label = { "$it s" }) { v -> update { it.copy(skipBackSeconds = v) } }
-            StepperRow("Skip forward", s.skipForwardSeconds, 5..120, label = {
-                "$it s"
-            }) { v -> update { it.copy(skipForwardSeconds = v) } }
-
-            SectionTitle("Import podcasts")
-            TextButton(onClick = { addict.launch(arrayOf("*/*")) }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                Text("From a Podcast Addict backup")
+            Group("Scans") {
+                LinkRow("Default Podcast Settings", "Each new podcast starts with these: scans, order and downloads") { defaults = true }
+                SwitchRow("Only while charging", s.analyseWhileCharging, "Scans then do not use the battery.") { on ->
+                    update { it.copy(analyseWhileCharging = on) }
+                }
+                SwitchRow(
+                    "Make transcripts on the phone",
+                    s.whisper,
+                    "For podcasts with no transcript. Nothing leaves the phone.",
+                ) { on -> update { it.copy(whisper = on) } }
+                if (s.whisper) SpeechModelFiles(container, container.speechModel(s))
+                SwitchRow(
+                    "Keep transcripts",
+                    s.keepTranscripts,
+                    "Each scan keeps its transcript with the episode. It goes when the download goes.",
+                ) { on -> update { it.copy(keepTranscripts = on) } }
+                ScanLogButton(container)
             }
-            Hint(
-                "Imports your podcasts, played episodes, resume points and playlist. To make the backup in Podcast Addict: Settings › Backup / Restore › Backup."
-            )
-            TextButton(onClick = {
-                opmlIn.launch(arrayOf("*/*"))
-            }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("From an OPML file") }
-            TextButton(onClick = {
-                opmlOut.launch("MyPodPlayer.opml")
-            }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Export podcasts as OPML") }
 
-            SectionTitle("Discover")
+            Group("Playback") {
+                StepperRow("Skip back", s.skipBackSeconds, 5..60, label = { "$it s" }) { v -> update { it.copy(skipBackSeconds = v) } }
+                StepperRow("Skip forward", s.skipForwardSeconds, 5..120, label = {
+                    "$it s"
+                }) { v -> update { it.copy(skipForwardSeconds = v) } }
+            }
+
+            Group("Downloads") {
+                SwitchRow("Download on Wi-Fi only", s.wifiOnly) { on -> update { it.copy(wifiOnly = on) } }
+                SwitchRow("Delete played downloads", s.deletePlayed) { on -> update { it.copy(deletePlayed = on) } }
+                LinkRow("Check for new episodes now", "Each day at ${s.checkTime}") {
+                    container.jobs.checkNow()
+                    message("The app checks for new episodes")
+                }
+                BackgroundRunning()
+            }
+
+            Group("Storage") { StorageRows(container) }
+
+            Group("Library") {
+                LinkRow(
+                    "Import from Podcast Addict",
+                    "Your podcasts, played episodes, places and playlist. In Podcast Addict: Settings › Backup / Restore › Backup.",
+                ) { addict.launch(arrayOf("*/*")) }
+                LinkRow("Import an OPML file") { opmlIn.launch(arrayOf("*/*")) }
+                LinkRow("Export your podcasts (OPML)") { opmlOut.launch("MyPodPlayer.opml") }
+            }
             Hint("Search and top podcasts use your phone's country: ${s.country}.")
+            Spacer(Modifier.height(24.dp))
         }
     }
 
@@ -336,4 +343,82 @@ private fun BackgroundRunning() {
             modifier = Modifier.padding(horizontal = 8.dp),
         ) { Text("Let the app run in the background") }
     }
+}
+
+/** A titled group of settings on a card (design 4, board 8). */
+@Composable
+private fun Group(title: String, content: @Composable () -> Unit) {
+    Text(
+        title.uppercase(),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 6.dp),
+    )
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = CARD_ALPHA)) {
+        Column(Modifier.padding(vertical = 4.dp)) { content() }
+    }
+}
+
+/** The advert scans at a glance: how many episodes are ready, where speech runs, and the daily check's time. */
+@Composable
+private fun ScansCard(container: AppContainer, s: Settings, onTime: () -> Unit) {
+    val episodes = container.db.episodes()
+    val ready by remember { episodes.observeQueuedScans(listOf(AnalysisState.DONE)) }.collectAsState(initial = 0)
+    val waiting by remember {
+        episodes.observeQueuedScans(listOf(AnalysisState.WAITING, AnalysisState.RUNNING))
+    }.collectAsState(initial = 0)
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = CARD_ALPHA),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+        modifier = Modifier.padding(top = 4.dp),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(44.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.GraphicEq, null, tint = MaterialTheme.colorScheme.onPrimary)
+                    }
+                }
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text("Advert scans", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "$ready in Up next ready" + if (waiting > 0) " · $waiting in the queue" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Tile("Speech runs on", if (container.speechModel(s).onNpu) "The NPU" else "The CPU", Modifier.weight(1f))
+                Tile("Daily check", s.checkTime.toString(), Modifier.weight(1f).clickable(onClick = onTime))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tile(label: String, value: String, modifier: Modifier) {
+    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.background, modifier = modifier) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 2.dp))
+        }
+    }
+}
+
+/** What the app keeps on the phone (the owner, 2026-12-13): episodes, the speech model and the rest. */
+@Composable
+private fun StorageRows(container: AppContainer) {
+    val context = LocalContext.current
+    val use by produceState<AppContainer.StorageUse?>(null) { value = container.storageUse() }
+    val u = use
+    if (u == null) {
+        Hint("Counting…")
+        return
+    }
+    fun size(bytes: Long) = Formatter.formatShortFileSize(context, bytes)
+    InfoRow("Episodes", size(u.episodes))
+    InfoRow("Speech model", size(u.speechModel))
+    InfoRow("Other (pictures, the app's data)", size(u.other))
 }

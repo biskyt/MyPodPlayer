@@ -1,6 +1,12 @@
 # Changelog
 
 ## 0.1.0 (not released)
+- A new look: a dark design with the playing show's colours behind every screen.
+- Now playing shows the adverts in colour on the seek bar, and the next episode at the bottom.
+- An episode's page has one Play button, four short actions, and the rest under More.
+- Settings has grouped cards, and Storage shows what the app keeps on the phone.
+- The app deletes leftover files when it opens.
+- The tabs move to the side only when the screen is wide for its height.
 - "Sync enabled" replaces "Keep the next episodes downloaded", and podcasts with sync off are dimmed in Podcasts.
 - The skip tone beeps once for an intro or outro, twice for an advert, and three times for a sponsor message.
 - Skip back is 10 s by default.

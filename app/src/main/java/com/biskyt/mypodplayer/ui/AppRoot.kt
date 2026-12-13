@@ -32,7 +32,6 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
@@ -48,6 +47,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -73,7 +73,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
 /**
  * The app's frame.
  * - A phone (the Fold's cover screen, about 377 dp) has tabs at the bottom and a mini player over them.
- * - From [RAIL_DP], the tabs are a rail at the side.
+ * - From [RAIL_RATIO] (width for each unit of height), the tabs are a rail at the side.
  * - From [TWO_PANES_DP] (the open Fold, about 794 dp upright), the screen has two panes: Up next and Downloads with the
  *   player beside them, and Shows with the open show beside the grid.
  */
@@ -82,8 +82,11 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
     val nav = rememberNav()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp().value.toInt() }
-    val wide = width >= RAIL_DP
+    val size = LocalWindowInfo.current.containerSize
+    val width = with(LocalDensity.current) { size.width.toDp().value.toInt() }
+    // The tabs go to the side only when the window is wide for its height (the owner, 2026-12-12): the open Fold held
+    // upright keeps them at the bottom.
+    val wide = size.height > 0 && size.width >= size.height * RAIL_RATIO
     val twoPanes = width >= TWO_PANES_DP
     val playingId by connection.playingId.collectAsState()
     val playerBeside = playerBeside(twoPanes, nav.tab, nav.showId, playingId)
@@ -104,8 +107,15 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
     val openShow: (Long) -> Unit = { nav.openShow(it, twoPanes) }
     val actions = rememberEpisodeActions(container, connection, message, about = { about = it }, openShow = openShow)
 
+    val playing = rememberRow(container, playingId)
+    // An open episode's page has its own show's colours; else the playing show's.
+    val page = rememberRow(container, nav.episodeId)
     CompositionLocalProvider(LocalMessage provides message, LocalOpenEpisode provides { nav.episodeId = it }) {
+        // The full player has its own: two blurs at once would cost twice the drawing. While it slides up, the ground
+        // shows under it.
+        Ambient(ambientArt(nav.playerOpen && !playerBeside, page, playing))
         Scaffold(
+            containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 if (!wide) {
@@ -147,7 +157,8 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
             enter = slideInVertically { it },
             exit = slideOutVertically { it },
         ) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            Box(Modifier.fillMaxSize()) {
+                Ambient(playing?.art)
                 Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
                     PlayerScreen(container, connection) { nav.playerOpen = false }
                 }
@@ -157,8 +168,11 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
     }
 }
 
-/** From this width (dp), the tabs are a rail at the side. */
-const val RAIL_DP = 600
+/** The art behind the screens: none under the full player, else an open episode's, else the playing one's. */
+private fun ambientArt(playerCovers: Boolean, page: EpisodeRow?, playing: EpisodeRow?) = if (playerCovers) null else (page ?: playing)?.art
+
+/** From this width for each unit of height, the tabs are a rail at the side. */
+const val RAIL_RATIO = 1.1f
 
 /** From this width (dp), the screen has two panes. The open Fold 6 is about 794 dp wide upright. */
 const val TWO_PANES_DP = 700
@@ -275,23 +289,28 @@ private fun rememberEpisodeActions(
     return remember(container, connection) {
         { row ->
             /** An action that needs the whole episode, read when it runs. */
-            fun withEpisode(label: String, block: suspend (EpisodeEntity) -> Unit) = EpisodeAction(label) {
-                scope.launch { container.db.episodes().get(row.id)?.let { block(it) } }
-            }
+            fun withEpisode(label: String, role: EpisodeAction.Role = EpisodeAction.Role.OTHER, block: suspend (EpisodeEntity) -> Unit) =
+                EpisodeAction(label, role) {
+                    scope.launch { container.db.episodes().get(row.id)?.let { block(it) } }
+                }
             buildList {
                 if (row.positionMs > 0 && !row.played) {
                     add(
                         EpisodeAction("Play from the start") { connection.playFromStart(row.id) }
                     )
                 }
-                add(withEpisode("Play next") { container.queue.playNext(it) })
-                add(withEpisode("Add to the rotation") { container.queue.addByRule(it) })
-                add(withEpisode("Add to the end") { container.queue.playLast(it) })
-                // The episode that plays now stays in the list until it ends.
+                add(withEpisode("Play next", EpisodeAction.Role.PLAY_NEXT) { container.queue.playNext(it) })
+                add(withEpisode("Back to its turn in the rotation") { container.queue.addByRule(it) })
+                add(withEpisode("Move to the end") { container.queue.playLast(it) })
+                // One Delete (the owner, 2026-12-13): every download is in Up next, so the delete takes it out too. The
+                // episode that plays now stays in the list until it ends.
+                val downloaded = row.download in IN_QUEUE
                 if (row.id != connection.playingId.value) {
-                    val downloaded = row.download in IN_QUEUE
                     add(
-                        EpisodeAction(if (downloaded) "Remove from the queue and delete" else "Remove from the queue") {
+                        EpisodeAction(
+                            if (downloaded) "Delete" else "Remove from Up next",
+                            if (downloaded) EpisodeAction.Role.DELETE else EpisodeAction.Role.OTHER,
+                        ) {
                             scope.launch { container.removeFromQueue(row.id) }
                         },
                     )
@@ -300,13 +319,27 @@ private fun rememberEpisodeActions(
                     add(EpisodeAction("Why the download failed") { message(why) })
                 }
                 if (row.download in listOf(DownloadState.NONE, DownloadState.FAILED, DownloadState.REMOVED)) {
-                    add(EpisodeAction("Download") { scope.launch { container.download(listOf(row.id)) } })
-                } else {
-                    add(EpisodeAction("Delete the download") { scope.launch { container.deleteDownload(row.id, byUser = true) } })
+                    add(EpisodeAction("Download", EpisodeAction.Role.DOWNLOAD) { scope.launch { container.download(listOf(row.id)) } })
+                } else if (row.id == connection.playingId.value) {
+                    // Delete above leaves out the episode that plays now: it can still delete its download.
+                    add(
+                        EpisodeAction("Delete the download", EpisodeAction.Role.DELETE) {
+                            scope.launch { container.deleteDownload(row.id, byUser = true) }
+                        }
+                    )
                 }
                 if (row.download == DownloadState.DONE) {
                     add(
-                        EpisodeAction("Scan for adverts now") {
+                        EpisodeAction(
+                            if (row.analysis ==
+                                AnalysisState.DONE
+                            ) {
+                                "Scan again"
+                            } else {
+                                "Scan for adverts"
+                            },
+                            EpisodeAction.Role.SCAN
+                        ) {
                             scope.launch {
                                 container.analyse(row.id)
                                 message("The scan starts when the phone is ready, for example when it charges")
@@ -315,14 +348,14 @@ private fun rememberEpisodeActions(
                     )
                 }
                 add(
-                    EpisodeAction(if (row.played) "Mark as not played" else "Mark as played") {
+                    EpisodeAction(if (row.played) "Mark as not played" else "Mark as played", EpisodeAction.Role.PLAYED) {
                         scope.launch { container.markPlayed(row.id, !row.played) }
                     }
                 )
                 if (row.analysis == AnalysisState.DONE || row.analysis == AnalysisState.FAILED) {
-                    add(EpisodeAction("About the last scan") { currentAbout(row) })
+                    add(EpisodeAction("About the last scan", EpisodeAction.Role.SCAN_INFO) { currentAbout(row) })
                 }
-                add(EpisodeAction("Go to the podcast", toShow = true) { currentOpenShow(row.showId) })
+                add(EpisodeAction("Go to the podcast", EpisodeAction.Role.SHOW) { currentOpenShow(row.showId) })
             }
         }
     }

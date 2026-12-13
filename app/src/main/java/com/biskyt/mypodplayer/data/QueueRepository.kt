@@ -5,6 +5,8 @@ import com.biskyt.mypodplayer.core.queue.PlayOrder
 import com.biskyt.mypodplayer.core.queue.QueueItem
 import com.biskyt.mypodplayer.core.queue.QueuePlanner
 import com.biskyt.mypodplayer.core.queue.ShowRule
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -178,8 +180,12 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
      * The episode to play when [episodeId] ends: the one after it in the queue. After the last one, the queue goes on
      * from its top, so that the episodes above one that the user played first are not left out.
      */
-    suspend fun nextAfter(episodeId: Long): Long? {
-        val q = ids()
+    suspend fun nextAfter(episodeId: Long): Long? = next(ids(), episodeId)
+
+    /** The episode that plays after [episodeId], as Up next changes. */
+    fun observeNextAfter(episodeId: Long): Flow<Long?> = db.queue().observeIds().map { next(it, episodeId) }
+
+    private fun next(q: List<Long>, episodeId: Long): Long? {
         val at = q.indexOf(episodeId)
         return q.getOrNull(at + 1).takeIf { at >= 0 } ?: q.firstOrNull { it != episodeId }
     }

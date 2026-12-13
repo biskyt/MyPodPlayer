@@ -26,6 +26,7 @@ import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.player.LastPlayed
 import com.biskyt.mypodplayer.work.Jobs
 import com.biskyt.mypodplayer.work.episodeFiles
+import com.biskyt.mypodplayer.work.episodesDir
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -146,7 +147,11 @@ class AppContainer(
      * top-up then leaves it (REMOVED).
      */
     suspend fun removeFromQueue(episodeId: Long) {
-        if (episodeId !in queue.ids()) return
+        if (episodeId !in queue.ids()) {
+            // Delete on an episode that left Up next (played, with "Delete played downloads" off) deletes its download.
+            if (db.episodes().get(episodeId)?.download in IN_QUEUE) deleteDownload(episodeId, byUser = true)
+            return
+        }
         queue.remove(episodeId)
         // The episode that the player has keeps its file: it can still play.
         if (queue.isPlaying(episodeId)) return
@@ -209,6 +214,36 @@ class AppContainer(
         val files = context.filesDir
         (OLD_MODEL_FOLDERS.map { File(files, it) } + File(files, "reports")).forEach { it.deleteRecursively() }
     }
+
+    /**
+     * Deletes the files that nothing uses (the owner, 2026-12-13: 3.6 GB for 51 episodes): a compare's second copy that a
+     * stopped scan left, and the files of episodes that have no download. A scan that runs keeps its copy.
+     */
+    suspend fun removeLeftovers() {
+        val now = System.currentTimeMillis()
+        val keep = db.episodes().idsWithFiles().toSet()
+        val scanning = db.episodes().scanning().toSet()
+        withContext(Dispatchers.IO) {
+            episodesDir(context).listFiles()?.forEach { f ->
+                val id = f.name.substringBefore('.').toLongOrNull() ?: return@forEach
+                // A file changed in the last minutes can belong to a download or a scan that started after the reads above.
+                if (now - f.lastModified() < LEFTOVER_AGE_MS) return@forEach
+                if (id !in keep || (f.name.endsWith(".compare") && id !in scanning)) f.delete()
+            }
+        }
+    }
+
+    /** What the app keeps on the phone, in bytes (Settings › Storage). */
+    data class StorageUse(val episodes: Long, val speechModel: Long, val other: Long)
+
+    suspend fun storageUse() = withContext(Dispatchers.IO) {
+        val episodes = bytes(episodesDir(context))
+        val model = speechFiles.values.sumOf { bytes(it.dir) }
+        val all = listOfNotNull(context.filesDir, context.cacheDir, context.getExternalFilesDir(null)).sumOf(::bytes)
+        StorageUse(episodes, model, (all - episodes - model).coerceAtLeast(0))
+    }
+
+    private fun bytes(dir: File) = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
     /**
      * Starts again the checks and downloads that Android stopped (the charger went, Wi-Fi went, or its time limit
@@ -280,3 +315,6 @@ private fun EpisodeBrief.wantsDownload(now: Long) = when (download) {
 
 /** The folders of the speech models that builds 7 to 11 had, for tests. */
 private val OLD_MODEL_FOLDERS = listOf("whisper", "whisper-qualcomm_tiny", "whisper-wav2vec2")
+
+/** A file newer than this is never a leftover: its work can have started a moment ago. */
+private const val LEFTOVER_AGE_MS = 10 * 60_000L

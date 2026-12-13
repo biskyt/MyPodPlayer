@@ -91,6 +91,7 @@ fun QueueScreen(container: AppContainer, connection: PlayerConnection, actionsFo
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
         LargeTopAppBar(
+            colors = clearBarColors(),
             title = {
                 Column {
                     Text("Up next")
