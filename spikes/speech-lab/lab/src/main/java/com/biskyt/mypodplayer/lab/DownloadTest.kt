@@ -38,40 +38,42 @@ class DownloadTest(
         }
     }
 
-    fun run() {
+    /**
+     * Downloads one episode to [a], with its second copies, and gives the reference adverts: the parts that differ in
+     * the copy made as advert test 2 makes it (way 3), else in the first other copy that differs. The second copies go.
+     */
+    fun one(show: AdvertTest.Show, title: String, url: String, a: File): List<Segment>? {
+        line("")
+        line("== ${show.name} (${show.host}) · $title")
+        line("Audio: $url")
         val shared = http.newBuilder().connectionPool(ConnectionPool()).eventListener(listener).build()
-        for (show in AdvertTest.SHOWS) {
-            line("")
-            val episode = runCatching { advertTest.episode(show) }.getOrElse {
-                line("== ${show.name}: the feed failed: ${it.message}")
-                null
-            } ?: continue
-            line("== ${show.name} (${show.host}) · ${episode.first}")
-            val a = File(context.cacheDir, "copy-a.mp3")
-            val b = File(context.cacheDir, "copy-b.mp3")
-            try {
-                download(shared, episode.second, a, LAB)
-                line("First copy: ${a.length()} bytes, $LAB, connection $connection")
-                val results = WAYS.map { way ->
-                    if (way.waitMs > 0) Thread.sleep(way.waitMs)
-                    val client = if (way.newConnection) http.newBuilder().connectionPool(ConnectionPool()).eventListener(listener).build() else shared
-                    val result = runCatching {
-                        download(client, episode.second, b, way.agent)
-                        describe(a, b)
-                    }.getOrElse { "failed: ${it.message}" }
-                    line("  ${way.name}: $result (connection $connection)")
-                    "${way.name.substringBefore(':')}: ${result.substringBefore(';')}"
+        val b = File(context.cacheDir, "copy-b.mp3")
+        try {
+            download(shared, url, a, LAB)
+            line("First copy: ${a.length()} bytes, $LAB, connection $connection")
+            val parts = WAYS.map { way ->
+                if (way.waitMs > 0) Thread.sleep(way.waitMs)
+                val client = if (way.newConnection) http.newBuilder().connectionPool(ConnectionPool()).eventListener(listener).build() else shared
+                val result = runCatching {
+                    download(client, url, b, way.agent)
+                    advertTest.reference(a, b)
                 }
-                summary += "${show.name}: " + results.joinToString(" | ")
-            } finally {
-                a.delete()
-                b.delete()
+                val text = result.fold({ describe(a, b, it) }, { "failed: ${it.message}" })
+                line("  ${way.name}: $text (connection $connection)")
+                way to result.getOrNull()
             }
+            summary += "${show.name}: " + parts.joinToString(" | ") { (way, p) -> "${way.name.substringBefore(':')}: ${if (p == null) "same" else "${p.size} parts"}" }
+            val best = parts.firstOrNull { it.first == WAYS[2] }?.second ?: parts.firstNotNullOfOrNull { it.second }
+            if (best == null) line("No reference: every copy was the same.")
+            best?.forEach { line("Reference ${it.startMs} ${it.endMs}") }
+            return best
+        } finally {
+            b.delete()
         }
     }
 
-    private fun describe(a: File, b: File): String {
-        val parts: List<Segment> = advertTest.reference(a, b) ?: return "SAME bytes"
+    private fun describe(a: File, b: File, found: List<Segment>?): String {
+        val parts: List<Segment> = found ?: return "SAME bytes"
         val seconds = parts.sumOf { it.endMs - it.startMs } / 1000
         val sizes = "${b.length() - a.length()} bytes longer"
         return if (parts.isEmpty()) "DIFFERENT bytes, no different audio; $sizes" else
@@ -85,9 +87,9 @@ class DownloadTest(
         }
     }
 
-    private companion object {
+    companion object {
         const val LAB = "SpeechLab/0.1 (MyPodPlayer test app)"
-        val WAYS = listOf(
+        private val WAYS = listOf(
             Way("1: same connection, at once, same agent", false, 0, LAB),
             Way("2: new connection, at once, same agent", true, 0, LAB),
             Way("3: new connection, at once, AntennaPod agent (advert test 2's way)", true, 0, AdvertTest.OTHER_APP),

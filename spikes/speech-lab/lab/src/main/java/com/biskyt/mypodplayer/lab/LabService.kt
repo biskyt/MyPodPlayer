@@ -21,7 +21,7 @@ class LabService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (running) return START_NOT_STICKY
+        if (running) return START_STICKY
         running = true
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Speech lab", NotificationManager.IMPORTANCE_LOW))
@@ -45,6 +45,7 @@ class LabService : Service() {
         val wifi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "lab:test").apply { acquire() }
         synchronized(log) { log.clear() }
+        downloadsDone = false
         Thread {
             var lastNote = 0L
             val lab = Lab(applicationContext) { line ->
@@ -56,17 +57,25 @@ class LabService : Service() {
                     manager.notify(NOTE, note(line.take(NOTE_TEXT), true))
                 }
             }
-            val saved = runCatching { lab.run() }.getOrNull()
+            val saved = runCatching {
+                lab.run {
+                    downloadsDone = true
+                    if (wifi.isHeld) wifi.release()
+                    manager.notify(NOTE, note("All downloads are done: it is safe to turn off Wi-Fi", true))
+                    listener?.invoke("")
+                }
+            }.getOrNull()
             report = saved
             running = false
             wake.release()
-            wifi.release()
+            if (wifi.isHeld) wifi.release()
             stopForeground(STOP_FOREGROUND_DETACH)
             manager.notify(NOTE, note(if (saved != null) "Finished: saved to $saved" else "Stopped: the results so far are in ${report ?: "Download/Speech lab"}", false))
             listener?.invoke("")
             stopSelf()
         }.start()
-        return START_NOT_STICKY
+        // If Android stops the lab, it starts it again, and the run goes on after its last finished step.
+        return START_STICKY
     }
 
     companion object {
@@ -77,6 +86,9 @@ class LabService : Service() {
         private const val LIMIT_MS = 4 * 60 * 60_000L
 
         @Volatile var running = false
+
+        /** Every download of the run is done: the rest needs no network. */
+        @Volatile var downloadsDone = false
             
 
         /** Where the last report was saved in the Download folder. */

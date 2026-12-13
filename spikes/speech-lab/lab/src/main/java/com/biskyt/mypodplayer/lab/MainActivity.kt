@@ -10,6 +10,8 @@ import android.provider.Settings
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.graphics.Color
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -26,10 +28,14 @@ class MainActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var start: Button
 
+    /** Says whether the phone must stay on Wi-Fi: large, at the top. */
+    private lateinit var wifi: TextView
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         text = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(24, 24, 24, 24) }
         scroll = ScrollView(this).apply { addView(text) }
+        wifi = TextView(this).apply { textSize = 20f; setPadding(24, 24, 24, 24) }
         start = Button(this).apply {
             this.text = "Start the tests (about 1 hour 30 min)"
             setOnClickListener { begin() }
@@ -43,6 +49,7 @@ class MainActivity : Activity() {
                     insets
                 }
                 orientation = LinearLayout.VERTICAL
+                addView(wifi)
                 addView(start)
                 addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             },
@@ -51,10 +58,13 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        // A run that Android stopped goes on after its last finished step.
+        if (!LabService.running && LabState(this).unfinished) LabService.start(this)
         text.text = synchronized(LabService.log) { LabService.log.lines().filter(::shown).joinToString("\n") }.ifEmpty {
-            "The tests: the second-download test (10 episodes, 7 copies each), then advert test 2 (10 episodes).\n" +
-                "They go on with the screen off or with another app open. A notification shows while they run.\n" +
-                "Stay on Wi-Fi: they download about 5 GB. The report is written to Download/Speech lab as the run goes.\n"
+            "First every download: 10 episodes, 7 copies each (about 5 GB, stay on Wi-Fi). Then the speech tests on the " +
+                "kept episodes, with no network. A large note at the top says when Wi-Fi can go.\n" +
+                "The tests go on with the screen off. If Android stops them, they go on after the last finished step.\n" +
+                "The report is written to Download/Speech lab as the run goes.\n"
         }
         LabService.listener = { line -> runOnUiThread { if (line.isEmpty()) refresh() else append(line) } }
         refresh()
@@ -76,6 +86,15 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         start.isEnabled = !LabService.running
+        wifi.visibility = if (LabService.running) View.VISIBLE else View.GONE
+        if (LabService.downloadsDone) {
+            wifi.text = "ALL DOWNLOADS ARE DONE.\nIt is safe to turn off Wi-Fi and leave home. Keep the phone charged."
+            wifi.setBackgroundColor(Color.rgb(0x1B, 0x5E, 0x20))
+        } else {
+            wifi.text = "Downloads are running.\nStay on Wi-Fi until this says that all downloads are done."
+            wifi.setBackgroundColor(Color.rgb(0x8E, 0x24, 0x24))
+        }
+        wifi.setTextColor(Color.WHITE)
         LabService.report?.let { append(if (LabService.running) "The report is written to $it as the run goes." else "\nSaved: $it") }
     }
 

@@ -38,28 +38,24 @@ class AdvertTest(
         var cpuMs = 0L
     }
 
-    fun run(tiny: File, yamnetFile: File) {
+    /** One downloaded episode: its file, and the reference adverts from its second copies. */
+    class Saved(val show: Show, val title: String, val file: File, val truth: List<Segment>?)
+
+    /** Runs the speech tests on [episodes] (no network), and calls [done] after each one. */
+    fun run(tiny: File, yamnetFile: File, episodes: List<Saved>, done: (Saved) -> Unit) {
         prepareNpu()
-        run {
-            QnnWhisperModel(File(tiny, "encoder.onnx"), File(tiny, "decoder.onnx")).use { t ->
-                val vocab = File(tiny, "vocab.json").readText()
-                val yamnet = Yamnet(yamnetFile)
-                for (show in SHOWS) {
-                    val episode = runCatching { episode(show) }.getOrElse {
-                        line("")
-                        line("== ${show.name}: the feed failed: ${it.message}")
-                        null
-                    } ?: continue
-                    val models = listOf(
-                        Model("T", Whisper(t, WhisperText.parse(vocab, t.tokens))),
-                    )
-                    try {
-                        test(show, episode.first, episode.second, models, yamnet)
-                    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                        line("Failed: ${e.javaClass.simpleName}: ${e.message}")
-                        summary += "${show.name} · ${episode.first}: failed (${e.message?.take(REASON)})"
-                    }
+        QnnWhisperModel(File(tiny, "encoder.onnx"), File(tiny, "decoder.onnx")).use { t ->
+            val vocab = File(tiny, "vocab.json").readText()
+            val yamnet = Yamnet(yamnetFile)
+            for (e in episodes) {
+                val models = listOf(Model("T", Whisper(t, WhisperText.parse(vocab, t.tokens))))
+                try {
+                    test(e, models, yamnet)
+                } catch (@Suppress("TooGenericExceptionCaught") x: Exception) {
+                    line("Failed: ${x.javaClass.simpleName}: ${x.message}")
+                    summary += "${e.show.name} · ${e.title}: failed (${x.message?.take(REASON)})"
                 }
+                done(e)
             }
         }
     }
@@ -78,26 +74,14 @@ class AdvertTest(
         }.drop(show.skip).firstOrNull()
     }
 
-    private fun test(show: Show, title: String, url: String, models: List<Model>, yamnet: Yamnet) {
+    private fun test(e: Saved, models: List<Model>, yamnet: Yamnet) {
         line("")
-        line("== ${show.name} (${show.host}) · $title")
-        line("Audio: $url")
-        val a = File(context.cacheDir, "episode-a.mp3")
-        val b = File(context.cacheDir, "episode-b.mp3")
-        try {
-            downloads.download(url, a)
-            // Each second copy on a new connection: on the same one, Acast and Megaphone gave the same copy again.
-            downloads.download(url, b, agent = OTHER_APP, newConnection = true)
-            var truth = reference(a, b)
-            if (truth == null) {
-                Thread.sleep(RETRY_WAIT_MS)
-                downloads.download(url, b, agent = "okhttp/4.12.0", newConnection = true)
-                truth = reference(a, b)
-            }
-            if (truth == null) line("No reference: the downloads are the same.")
-            truth?.forEach { line("Reference ${it.startMs} ${it.endMs}") }
-            b.delete()
-
+        line("== ${e.show.name} (${e.show.host}) · ${e.title}")
+        val a = e.file
+        val truth = e.truth
+        if (truth == null) line("No reference: the downloads were the same.")
+        truth?.forEach { line("Reference ${it.startMs} ${it.endMs}") }
+        run {
             val lengthMs = AudioDecoder.durationMs(a) ?: error("No length")
             line("Length ${lengthMs / 1000} s")
             val marks = StringBuilder()
@@ -130,11 +114,8 @@ class AdvertTest(
             line("Marks $marks")
             line("Loud ${loud.joinToString(",")}")
             for (m in models) cues.getValue(m).forEach { c -> line("${m.name} ${c.startMs} ${c.endMs} ${c.text.trim()}") }
-            summary += "${show.name} · $title: ${lengthMs / 60_000} min, " +
+            summary += "${e.show.name} · ${e.title}: ${lengthMs / 60_000} min, " +
                 (truth?.let { "${it.size} reference adverts" } ?: "no reference") + " · $times · $cost"
-        } finally {
-            a.delete()
-            b.delete()
         }
     }
 
