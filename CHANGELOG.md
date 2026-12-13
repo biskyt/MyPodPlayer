@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.1.0 (not released)
+- A podcast's page and its settings show the company that hosts it, such as Acast or Megaphone.
 - Prevent ad insertion is one choice: ask the provider, detect and remove, or off.
 - Test ad insertion compares three copies asked without ads, then suggests Ask or Detect.
 - Asking the provider not to insert ads is the default for every podcast.

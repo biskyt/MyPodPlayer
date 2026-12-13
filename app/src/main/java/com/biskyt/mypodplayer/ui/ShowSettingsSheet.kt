@@ -35,7 +35,7 @@ import kotlinx.coroutines.launch
 
 /** A show's own settings: where its new episodes go in the queue, its downloads, and what to find and skip. */
 @Composable
-fun ShowSettingsSheet(container: AppContainer, show: ShowEntity, onClose: () -> Unit) {
+fun ShowSettingsSheet(container: AppContainer, show: ShowEntity, host: String?, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     ShowOptionsSheet(
         title = "Podcast Settings",
@@ -44,7 +44,10 @@ fun ShowSettingsSheet(container: AppContainer, show: ShowEntity, onClose: () -> 
         onClose = onClose,
         onSave = { change -> scope.launch { container.saveShow(show.id, change) } },
         onOrder = { order -> scope.launch { container.feeds.setPlayOrder(show.id, order) } },
-        insertionTest = { AdInsertionButton(container, show) },
+        insertionTest = {
+            host?.let { Hint("This podcast is hosted on $it.") }
+            AdInsertionButton(container, show)
+        },
     ) {
         FeedAddress(container, show)
         if (show.clips.isNotEmpty()) {

@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
 import com.biskyt.mypodplayer.AppContainer
+import com.biskyt.mypodplayer.core.feed.PodcastHost
 import com.biskyt.mypodplayer.core.queue.PlayOrder
 import com.biskyt.mypodplayer.data.EpisodeRow
 import com.biskyt.mypodplayer.player.PlayerConnection
@@ -65,6 +67,10 @@ fun ShowScreen(
     var expanded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val s = show ?: return
+    // The company that hosts the podcast's files, from its newest audio's address and its feed's (`PodcastHost`).
+    val host = produceState<String?>(null, s.id, s.feedUrl, episodes.size) {
+        value = PodcastHost.name(container.db.episodes().newestAudio(s.id), s.feedUrl)
+    }.value
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             colors = clearBarColors(),
@@ -81,7 +87,8 @@ fun ShowScreen(
                         Text(s.title, style = MaterialTheme.typography.titleLarge)
                         Text(s.author, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                         Text(
-                            "${count(episodes.size, "episode")} · ${episodes.count { !it.played }} not played",
+                            "${count(episodes.size, "episode")} · ${episodes.count { !it.played }} not played" +
+                                host?.let { "\nHosted on $it" }.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp),
@@ -137,7 +144,7 @@ fun ShowScreen(
             }
         }
     }
-    if (settings) ShowSettingsSheet(container, s) { settings = false }
+    if (settings) ShowSettingsSheet(container, s, host) { settings = false }
     if (confirmRemove) {
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
