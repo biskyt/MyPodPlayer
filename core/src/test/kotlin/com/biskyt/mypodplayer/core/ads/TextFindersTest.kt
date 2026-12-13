@@ -119,21 +119,13 @@ class ResamplerTest {
 class AdInsertionCheckTest {
     @Test
     fun verdicts() {
-        // The owner's Acast podcast, 2026-12-12: the app's request varied, the other one gave the same smaller file.
-        assertEquals(
-            AdInsertionCheck.Verdict.BLOCKED,
-            AdInsertionCheck.verdict(listOf(77_066_198, 76_152_776), listOf(68_548_547, 68_548_547)),
-        )
-        assertEquals(AdInsertionCheck.Verdict.INSERTED_BOTH_WAYS, AdInsertionCheck.verdict(listOf(5, 6), listOf(7, 8)))
-        assertEquals(AdInsertionCheck.Verdict.NONE_FOUND, AdInsertionCheck.verdict(listOf(9, 9), listOf(9, 9)))
-        // Another file for each request, but no change between requests: no inserted adverts.
-        assertEquals(AdInsertionCheck.Verdict.NONE_FOUND, AdInsertionCheck.verdict(listOf(1_000, 1_000), listOf(1_200, 1_200)))
-        assertEquals(AdInsertionCheck.Verdict.NONE_FOUND, AdInsertionCheck.verdict(listOf(1_200, 1_200), listOf(1_000, 1_000)))
-        assertEquals(AdInsertionCheck.Verdict.UNKNOWN, AdInsertionCheck.verdict(listOf(0, 9), listOf(9, 9)))
-        // A failed request (0) does not count. A host that refuses every request without adverts can only be compared.
-        assertEquals(AdInsertionCheck.Verdict.INSERTED_BOTH_WAYS, AdInsertionCheck.verdict(listOf(5, 0, 6), listOf(0, 0, 0)))
-        assertEquals(AdInsertionCheck.Verdict.NONE_FOUND, AdInsertionCheck.verdict(listOf(9, 9, 9), listOf(0, 0, 0)))
-        assertEquals(AdInsertionCheck.Verdict.BLOCKED, AdInsertionCheck.verdict(listOf(7, 8, 9), listOf(5, 0, 5)))
+        // The owner's Acast podcast, 2026-12-12: asked for no ads, it gave the same smaller file each time.
+        assertEquals(AdInsertionCheck.Verdict.ASKING_WORKS, AdInsertionCheck.verdict(listOf(68_548_547, 68_548_547, 68_548_547)))
+        assertEquals(AdInsertionCheck.Verdict.INSERTED, AdInsertionCheck.verdict(listOf(41_112_131, 41_112_653, 41_201_469)))
+        // A failed request (0) does not count.
+        assertEquals(AdInsertionCheck.Verdict.INSERTED, AdInsertionCheck.verdict(listOf(5, 0, 6)))
+        assertEquals(AdInsertionCheck.Verdict.ASKING_WORKS, AdInsertionCheck.verdict(listOf(9, 0, 9)))
+        assertEquals(AdInsertionCheck.Verdict.UNKNOWN, AdInsertionCheck.verdict(listOf(0, 9, 0)))
     }
 }
 

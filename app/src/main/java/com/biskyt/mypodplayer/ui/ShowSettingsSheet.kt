@@ -247,8 +247,8 @@ private val INSERTION_CHOICES = listOf(
 )
 
 /**
- * Tests what the host does with this podcast's newest episode: with the app's request, and with the request that asks
- * for no adverts. It suggests the best ad insertion choice, with a button that sets it.
+ * Tests whether asking the provider not to insert ads works for this podcast's newest episode. It suggests "Ask" or
+ * "Detect", with a button that sets it. "Off" is the user's own choice.
  */
 @Composable
 private fun AdInsertionButton(container: AppContainer, show: ShowEntity) {
@@ -269,10 +269,9 @@ private fun AdInsertionButton(container: AppContainer, show: ShowEntity) {
     val result = verdict ?: return
     Hint(
         when (result) {
-            AdInsertionCheck.Verdict.BLOCKED -> "The host puts adverts into this podcast's files, and leaves them out when asked."
-            AdInsertionCheck.Verdict.INSERTED_BOTH_WAYS -> "The host puts adverts into this podcast's files, also when asked not to."
-            AdInsertionCheck.Verdict.NONE_FOUND -> "The host put no adverts into the files in this test."
-            AdInsertionCheck.Verdict.UNKNOWN -> "The host did not give the file sizes, so the test cannot tell."
+            AdInsertionCheck.Verdict.ASKING_WORKS -> "Asked not to insert ads, the provider gave the same file each time."
+            AdInsertionCheck.Verdict.INSERTED -> "The provider puts different ads into each copy, also when asked not to."
+            AdInsertionCheck.Verdict.UNKNOWN -> "The provider did not give the file sizes, so the test cannot tell."
         },
     )
     val best = result.best ?: return

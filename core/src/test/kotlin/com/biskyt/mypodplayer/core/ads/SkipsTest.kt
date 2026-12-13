@@ -72,10 +72,11 @@ class InsertionChoiceTest {
         assertEquals(emptyList<Segment>(), AdSettings(find = false, insertion = AdSettings.Insertion.OFF).skippable(all))
     }
 
+    /** The check suggests Ask or Detect, never Off: Off is the user's own choice. */
     @Test
-    fun theCheckSuggestsAChoice() {
-        assertEquals(AdSettings.Insertion.ASK, AdInsertionCheck.Verdict.BLOCKED.best)
-        assertEquals(AdSettings.Insertion.DETECT, AdInsertionCheck.Verdict.INSERTED_BOTH_WAYS.best)
-        assertEquals(AdSettings.Insertion.OFF, AdInsertionCheck.Verdict.NONE_FOUND.best)
+    fun theCheckSuggestsAskOrDetect() {
+        assertEquals(AdSettings.Insertion.ASK, AdInsertionCheck.Verdict.ASKING_WORKS.best)
+        assertEquals(AdSettings.Insertion.DETECT, AdInsertionCheck.Verdict.INSERTED.best)
+        assertEquals(null, AdInsertionCheck.Verdict.UNKNOWN.best)
     }
 }
