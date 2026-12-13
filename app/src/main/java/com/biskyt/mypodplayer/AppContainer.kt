@@ -25,6 +25,7 @@ import com.biskyt.mypodplayer.data.SettingsRepository
 import com.biskyt.mypodplayer.data.ShowEntity
 import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.player.LastPlayed
+import com.biskyt.mypodplayer.player.SkipLog
 import com.biskyt.mypodplayer.work.Jobs
 import com.biskyt.mypodplayer.work.episodeFiles
 import com.biskyt.mypodplayer.work.episodesDir
@@ -54,6 +55,7 @@ class AppContainer(
     /** Each speech model's files on the phone. The app chooses the model itself ([speechModel]). */
     val speechFiles = SpeechModel.entries.associateWith { WhisperFiles(context, it) }
     val scanLog = ScanLog(context)
+    val skipLog = SkipLog(context, scope)
     val whisper = WhisperTranscriber(context, speechFiles, scanLog::add)
 
     /** A scan's analysis and the speech test take turns with the NPU and the processor. */

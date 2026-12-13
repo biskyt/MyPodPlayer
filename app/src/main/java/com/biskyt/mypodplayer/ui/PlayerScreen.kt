@@ -135,7 +135,7 @@ fun PlayerScreen(container: AppContainer, connection: PlayerConnection, onClose:
         val forward = s.skipForwardSeconds * 1000L
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             SpeedButton(player.speed) { connection.setSpeed(it) }
-            IconButton(onClick = { connection.skip(-back) }, modifier = Modifier.size(56.dp)) {
+            IconButton(onClick = { connection.skipBack() }, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Rounded.Replay10, "Back ${back / 1000} seconds", Modifier.size(34.dp))
             }
             FilledIconButton(
@@ -149,7 +149,7 @@ fun PlayerScreen(container: AppContainer, connection: PlayerConnection, onClose:
                     Modifier.size(40.dp),
                 )
             }
-            IconButton(onClick = { connection.skip(forward) }, modifier = Modifier.size(56.dp)) {
+            IconButton(onClick = { connection.skipForward() }, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Rounded.Forward30, "Forward ${forward / 1000} seconds", Modifier.size(34.dp))
             }
             IconButton(onClick = { connection.finish() }, modifier = Modifier.size(48.dp)) {
@@ -159,7 +159,7 @@ fun PlayerScreen(container: AppContainer, connection: PlayerConnection, onClose:
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SleepButton(sleepAt) { connection.sleepIn(it) }
-            SmallAction(Icons.Rounded.Replay, "Start again") { connection.seekTo(0) }
+            SmallAction(Icons.Rounded.Replay, "Start again") { connection.toStart() }
             SmallAction(Icons.AutoMirrored.Rounded.Notes, "Details") {
                 openEpisode(e.id)
                 onClose?.invoke()

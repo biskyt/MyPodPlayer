@@ -3,33 +3,16 @@ package com.biskyt.mypodplayer.analysis
 import android.content.Context
 import android.util.Log
 import java.io.File
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 /**
  * A short log of the scans, on the phone only: each step, which chip ran Whisper, the time of each 30 s window and
  * each error. Settings › Scan log shows it, and the user can share it to find why a scan is slow or stuck. It keeps
  * about the last [MAX_BYTES].
  */
-class ScanLog(context: Context) {
-    private val file = File(context.filesDir, "scan-log.txt")
-    private val time = DateTimeFormatter.ofPattern("dd MMM HH:mm:ss")
-
-    @Synchronized
+class ScanLog(context: Context) : TextLog(File(context.filesDir, "scan-log.txt"), MAX_BYTES, "\n", "No scans yet.") {
     fun add(line: String) {
         Log.i(TAG, line)
-        runCatching {
-            if (file.length() > MAX_BYTES) file.writeText(file.readText().takeLast(MAX_BYTES / 2))
-            file.appendText("${LocalDateTime.now().format(time)}  $line\n")
-        }
-    }
-
-    @Synchronized
-    fun read(): String = runCatching { file.readText() }.getOrDefault("")
-
-    @Synchronized
-    fun clear() {
-        file.delete()
+        append("${now()}  $line\n")
     }
 
     private companion object {

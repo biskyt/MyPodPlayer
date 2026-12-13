@@ -97,7 +97,7 @@ class PlayerConnection(private val context: Context) {
     fun playFromStart(episodeId: Long) {
         val c = controller ?: return
         if (c.currentMediaItem?.episodeId == episodeId) {
-            seekTo(0)
+            toStart()
             c.play()
         } else {
             play(episodeId, startMs = 0)
@@ -117,7 +117,16 @@ class PlayerConnection(private val context: Context) {
 
     fun seekTo(ms: Long) = controller?.seekTo(ms).also { update() }
 
-    fun skip(deltaMs: Long) = controller?.let { seekTo((it.currentPosition + deltaMs).coerceAtLeast(0)) }
+    /**
+     * The player's own skip commands, with the times in the settings. The skip log then knows a button press from a
+     * move on the seek bar.
+     */
+    fun skipBack() = controller?.seekBack().also { update() }
+
+    fun skipForward() = controller?.seekForward().also { update() }
+
+    /** Back to 0:00: not a move that the skip log records. */
+    fun toStart() = controller?.seekToDefaultPosition().also { update() }
 
     fun setSpeed(speed: Float) {
         controller?.setPlaybackSpeed(speed)

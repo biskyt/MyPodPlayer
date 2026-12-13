@@ -25,10 +25,12 @@ import com.biskyt.mypodplayer.MainActivity
 import com.biskyt.mypodplayer.PodApp
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.core.ads.Segments
+import com.biskyt.mypodplayer.core.ads.SkipReport
 import com.biskyt.mypodplayer.core.ads.Skips
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeEntity
 import com.biskyt.mypodplayer.data.Settings
+import com.biskyt.mypodplayer.data.ShowEntity
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -68,6 +70,7 @@ class PlaybackService : MediaSessionService() {
     private var watch: Job? = null
     private var follow: Job? = null
     private var current: EpisodeEntity? = null
+    private var currentShow: ShowEntity? = null
 
     /** The episode's show scans for adverts: with its scan off, nothing in it is skipped. */
     private var showScans = false
@@ -81,9 +84,13 @@ class PlaybackService : MediaSessionService() {
 
     private val container get() = (application as PodApp).container
 
+    /** Writes the skip log: the player's skips and the user's moves. */
+    private lateinit var recorder: SkipRecorder
+
     override fun onCreate() {
         super.onCreate()
         val c = container
+        recorder = SkipRecorder(c, scope, { current }, { currentShow })
         exo = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, OkHttpDataSource.Factory(c.http))))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
@@ -139,9 +146,23 @@ class PlaybackService : MediaSessionService() {
 
         override fun getSeekForwardIncrement() = forwardMs
 
-        override fun seekBack() = seekTo((currentPosition - backMs).coerceAtLeast(0))
+        override fun seekBack() = skip(SkipReport.Kind.SKIP_BACK, (currentPosition - backMs).coerceAtLeast(0))
 
-        override fun seekForward() = seekTo(currentPosition + forwardMs)
+        override fun seekForward() = skip(SkipReport.Kind.SKIP_FORWARD, currentPosition + forwardMs)
+
+        /**
+         * A move to a place: the seek bar, or "Go back" after a skip. Every controller's moves come through this player:
+         * the app's screens, the notification, a headset and the Now Bar. Next moves to the end: it is not recorded.
+         */
+        override fun seekTo(positionMs: Long) {
+            if (duration == C.TIME_UNSET || positionMs < duration) recorder.moved(SkipReport.Kind.SEEK, currentPosition, positionMs)
+            super.seekTo(positionMs)
+        }
+
+        private fun skip(kind: SkipReport.Kind, toMs: Long) {
+            recorder.moved(kind, currentPosition, toMs)
+            super.seekTo(toMs)
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
@@ -152,6 +173,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         savePlace()
+        recorder.flush()
         session?.release()
         exo.release()
         session = null
@@ -193,19 +215,27 @@ class PlaybackService : MediaSessionService() {
     private suspend fun load(episodeId: Long?) {
         val c = container
         val episode = episodeId?.let { c.db.episodes().get(it) }
+        // The last episode's entry is written before the episode changes.
+        recorder.newEpisode()
         current = episode
+        currentShow = null
         allowed.clear()
         follow?.cancel()
         if (episode == null) return
         LastPlayed.set(this, episode.id)
         c.queue.startPlaying(episode)
         val show = c.db.shows().get(episode.showId)
+        currentShow = show
         showScans = show?.ads?.find == true
         // Read here too: the settings' first value can come after a headset's play starts the service.
         skips = c.settings.current().skips
         exo.playbackParameters = exo.playbackParameters.withSpeed(show?.speed ?: c.settings.current().speed)
         // An analysis can finish while the episode plays: its parts then count at once.
-        follow = scope.launch { c.db.episodes().observe(episode.id).collect { e -> if (e != null && e.id == current?.id) current = e } }
+        follow = scope.launch {
+            c.db.episodes().observe(episode.id).collect { e ->
+                if (e != null && e.id == current?.id) current = e
+            }
+        }
     }
 
     /** While playing: skips the parts to skip, and saves the place every [SAVE_EVERY] checks. */
@@ -221,6 +251,7 @@ class PlaybackService : MediaSessionService() {
                 exo.seekTo(segment.endMs)
                 if (bleep) SkipSound.play(segment.kind)
                 PlaybackEvents.skips.tryEmit(Skipped(episode.id, segment, position))
+                recorder.skipped(segment, position)
             }
         }
     }

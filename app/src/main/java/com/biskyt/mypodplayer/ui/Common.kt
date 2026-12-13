@@ -36,14 +36,6 @@ fun shareFile(context: android.content.Context, file: java.io.File, title: Strin
     context.startActivity(android.content.Intent.createChooser(send, title))
 }
 
-/** Opens Android's share screen for [text], with [title] over it. */
-fun shareText(context: android.content.Context, text: String, title: String) {
-    val send = android.content.Intent(
-        android.content.Intent.ACTION_SEND
-    ).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text)
-    context.startActivity(android.content.Intent.createChooser(send, title))
-}
-
 /** Opens an episode's details page. */
 val LocalOpenEpisode = staticCompositionLocalOf<(Long) -> Unit> { {} }
 

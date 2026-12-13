@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.work.WorkManager
 import com.biskyt.mypodplayer.AppContainer
+import com.biskyt.mypodplayer.analysis.TextLog
 import com.biskyt.mypodplayer.core.schedule.DailyTime
 import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.Settings
@@ -57,6 +58,7 @@ import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.importer.ImportReport
 import com.biskyt.mypodplayer.importer.OpmlFiles
 import com.biskyt.mypodplayer.importer.PodcastAddict
+import com.biskyt.mypodplayer.player.logsFile
 import com.biskyt.mypodplayer.ui.theme.CARD_ALPHA
 import com.biskyt.mypodplayer.work.Jobs
 import kotlinx.coroutines.Dispatchers
@@ -134,7 +136,11 @@ fun SettingsScreen(container: AppContainer) {
                     s.keepTranscripts,
                     "Each scan keeps its transcript with the episode. It goes when the download goes.",
                 ) { on -> update { it.copy(keepTranscripts = on) } }
-                ScanLogButton(container)
+                Row {
+                    LogButton("Skip log", container.skipLog, container)
+                    LogButton("Scan log", container.scanLog, container)
+                }
+                Hint("Share sends both logs as one file: each skip and each move in an episode, and each scan.")
             }
 
             Group("Playback") {
@@ -262,38 +268,53 @@ private fun SpeechModelFiles(container: AppContainer, model: SpeechModel) {
     }
 }
 
-/** Settings › Scan log: what each scan did and how long it took, with Share and Clear. */
+/**
+ * Settings › Skip log and Scan log: the log, with Share and Clear. Share sends one file with both logs (`logsFile`),
+ * so that each skip can be examined with the scan that found its parts.
+ */
 @Composable
-private fun ScanLogButton(container: AppContainer) {
+private fun LogButton(title: String, log: TextLog, container: AppContainer) {
     val context = LocalContext.current
     var text by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     TextButton(
-        onClick = { scope.launch { text = withContext(Dispatchers.IO) { container.scanLog.read() } } },
+        onClick = { scope.launch { text = withContext(Dispatchers.IO) { log.read() } } },
         modifier = Modifier.padding(horizontal = 8.dp),
-    ) { Text("Scan log") }
-    text?.let { log ->
+    ) { Text(title) }
+    text?.let { shown ->
         AlertDialog(
             onDismissRequest = { text = null },
-            title = { Text("Scan log") },
+            title = { Text(title) },
             text = {
                 // The newest lines last, as written. The dialog shows the end of a long log.
                 Text(
-                    log.ifEmpty { "No scans yet." }.takeLast(SHOWN_CHARS),
+                    shown.ifEmpty { log.empty }.takeLast(SHOWN_CHARS),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.verticalScroll(rememberScrollState(Int.MAX_VALUE)),
                 )
             },
             confirmButton = {
                 TextButton(
-                    onClick = { shareText(context, log, "Share the scan log") },
-                    enabled = log.isNotEmpty(),
+                    onClick = {
+                        scope.launch {
+                            val file = withContext(Dispatchers.IO) {
+                                logsFile(
+                                    context,
+                                    listOf(
+                                        "Skip log" to container.skipLog,
+                                        "Scan log" to container.scanLog
+                                    )
+                                )
+                            }
+                            shareFile(context, file, "Share the logs")
+                        }
+                    },
                 ) { Text("Share") }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = {
-                        scope.launch(Dispatchers.IO) { container.scanLog.clear() }
+                        scope.launch(Dispatchers.IO) { log.clear() }
                         text = null
                     }) { Text("Clear") }
                     TextButton(onClick = { text = null }) { Text("Close") }

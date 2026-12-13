@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.1.0 (not released)
+- Settings › Skip log records each skip and each move in an episode, with the words near it.
+- Share sends the skip log and the scan log as one file.
 - Backups of your podcasts, played episodes, places, Up next and settings, daily by default.
 - Android keeps the latest backup in your Google account, and a new phone offers to restore it.
 - Settings that you did not change now follow the app's new defaults.
