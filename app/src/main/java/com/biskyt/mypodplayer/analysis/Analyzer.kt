@@ -15,11 +15,12 @@ import com.biskyt.mypodplayer.core.ads.Segments
 import com.biskyt.mypodplayer.core.ads.SponsorFinder
 import com.biskyt.mypodplayer.core.ads.Transcript
 import com.biskyt.mypodplayer.data.EpisodeEntity
-import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.PodDatabase
 import com.biskyt.mypodplayer.data.ShowEntity
 import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.data.get
+import com.biskyt.mypodplayer.data.getAudio
+import com.biskyt.mypodplayer.data.newConnections
 import com.biskyt.mypodplayer.data.text
 import java.io.File
 import java.io.RandomAccessFile
@@ -33,9 +34,10 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 /**
- * Finds the parts of a downloaded episode to skip, with the finders that its show has turned on. Each finder works
- * only in the show's search area. The cheap finders run first: chapters, then the compare of MP3 frames (no
- * decoding), then the show's known clips, then the words. A finder that fails is noted, and the others still run.
+ * Finds the parts of a downloaded episode to skip, with the finders that its show has turned on. The compare (the ad
+ * insertion choice "Detect") checks the whole episode. The other finders work only in the show's search area. The
+ * cheap finders run first: the compare of MP3 frames (no decoding), then chapters, then the show's known clips, then
+ * the words. A finder that fails is noted, and the others still run.
  */
 class Analyzer(
     private val db: PodDatabase,
@@ -70,17 +72,26 @@ class Analyzer(
             var transcript: List<Cue>? = null
             val notes = mutableListOf<String>()
             // Each step gets a way to say how far it is, from 0 to 1: its share of the whole ring.
-            val steps = listOfNotNull<Pair<String, suspend ((Float) -> Unit) -> List<Segment>>>(
-                "Chapters" to { _ -> chapters(episode, file, duration) },
-                if (settings.compare) "Compare" to { _ -> compare(episode, file, duration, settings) } else null,
-                if (settings.introOutro) "Intro and outro" to { _ -> repeated(episode, show, file, duration) } else null,
-                if (settings.transcribe) {
-                    "Read transcript" to
-                        { part -> words(episode, file, area, duration, part, notes).also { transcript = it }.let(SponsorFinder::find) }
-                } else {
-                    null
-                },
+            val compare = listOfNotNull<Pair<String, suspend ((Float) -> Unit) -> List<Segment>>>(
+                if (settings.insertion == AdSettings.Insertion.DETECT) "Compare" to { _ -> compare(episode, file) } else null,
             )
+            val finders = if (!settings.find) {
+                emptyList()
+            } else {
+                listOfNotNull<Pair<String, suspend ((Float) -> Unit) -> List<Segment>>>(
+                    "Chapters" to { _ -> chapters(episode, file, duration) },
+                    if (settings.introOutro) "Intro and outro" to { _ -> repeated(episode, show, file, duration) } else null,
+                    if (settings.transcribe) {
+                        "Read transcript" to
+                            { part -> words(episode, file, area, duration, part, notes).also { transcript = it }.let(SponsorFinder::find) }
+                    } else {
+                        null
+                    },
+                )
+            }
+            // The compare checks the whole episode: it is cheap. "Where to look" limits only the other finders.
+            val compareSteps = compare.map { it.first }.toSet()
+            val steps = compare + finders
             val job = coroutineContext.job
             log("Scan of \"${episode.title}\" (${show.title}) starts: ${steps.joinToString { it.first }}")
             steps.forEach { (name, block) ->
@@ -96,7 +107,7 @@ class Analyzer(
                 val result = runCatching { block(part) }
                 val seconds = seconds(start)
                 result.onSuccess {
-                    found += it
+                    found += if (name in compareSteps) it else it.filter { s -> area.contains(s, duration) }
                     notes += "$name: ${it.size} found, $seconds"
                 }.onFailure {
                     // A stop from WorkManager ends the whole analysis, not only this step.
@@ -110,7 +121,7 @@ class Analyzer(
             }
             log("Scan of \"${episode.title}\" ends")
             progress("Done", 1f)
-            Outcome(Segments.merge(found.filter { area.contains(it, duration) }), notes, transcript)
+            Outcome(Segments.merge(found), notes, transcript)
         }
 
     private suspend fun chapters(episode: EpisodeEntity, file: File, duration: Long): List<Segment> {
@@ -132,40 +143,27 @@ class Analyzer(
     }
 
     /**
-     * Downloads the parts of the episode in the search area again, with the other user agent, and compares them. MP3
-     * files are compared by their frames, as they stream in. Other files can only be compared whole, as a part of
-     * them cannot be decoded.
+     * Downloads the episode again, on a new connection with the other user agent, and compares the two. MP3 files are
+     * compared by their frames, as they stream in. Other files can only be compared whole.
      */
-    private suspend fun compare(episode: EpisodeEntity, file: File, duration: Long, settings: AdSettings): List<Segment> {
-        val agent = Http.otherAgent(episode.requestWithoutAds)
+    private suspend fun compare(episode: EpisodeEntity, file: File): List<Segment> {
+        // The other request than the download's. A host that refuses the download tool's request gets the app's own.
+        val ask = !episode.requestWithoutAds
+        val client = http.newConnections()
         val isMp3 = episode.mimeType?.contains("mpeg") == true || file.name.endsWith(".mp3")
-        if (!isMp3) return compareWhole(episode, file, agent)
+        if (!isMp3) return compareWhole(client, episode, file, ask)
         val first = withContext(Dispatchers.IO) { file.inputStream().buffered().use(Mp3Frames::read) }
-        val area = settings.searchArea
-
-        // Adverts make the second file longer or shorter, so each range takes a margin.
-        fun bytes(minutes: Int) = (minutes * SearchArea.MINUTE * file.length().toDouble() / duration * MARGIN).toLong() + EXTRA_BYTES
-        val parts = when {
-            area.whole -> listOf(Triple<String?, Boolean, Boolean>(null, true, true))
-            else -> listOfNotNull(
-                area.firstMinutes?.let { Triple("bytes=0-${bytes(it)}", true, false) },
-                area.lastMinutes?.let { Triple("bytes=-${bytes(it)}", false, true) },
-            )
+        val second = withContext(Dispatchers.IO) {
+            client.getAudio(episode.audioUrl, ask).use { Mp3Frames.read(it.body!!.byteStream()) }
         }
-        return parts.flatMap { (range, fromStart, toEnd) ->
-            // A server that does not do ranges sends the whole file: that still compares.
-            val second = withContext(Dispatchers.IO) {
-                http.get(episode.audioUrl, agent = agent, range = range).use { Mp3Frames.read(it.body!!.byteStream()) }
-            }
-            Compare.mp3(first, second, fromStart, toEnd)
-        }
+        return Compare.mp3(first, second, secondFromStart = true, secondToEnd = true)
     }
 
-    private suspend fun compareWhole(episode: EpisodeEntity, file: File, agent: String): List<Segment> {
+    private suspend fun compareWhole(client: OkHttpClient, episode: EpisodeEntity, file: File, ask: Boolean): List<Segment> {
         val temp = File(file.parentFile, "${file.name}.compare")
         try {
             withContext(Dispatchers.IO) {
-                http.get(episode.audioUrl, agent = agent).use { response ->
+                client.getAudio(episode.audioUrl, ask).use { response ->
                     temp.outputStream().use { response.body!!.byteStream().copyTo(it) }
                 }
             }
@@ -264,7 +262,5 @@ class Analyzer(
 
     private companion object {
         const val MAX_TAG = 16 shl 20
-        const val MARGIN = 1.3
-        const val EXTRA_BYTES = 2_000_000L
     }
 }

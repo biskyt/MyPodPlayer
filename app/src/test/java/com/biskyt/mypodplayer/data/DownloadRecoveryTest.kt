@@ -5,6 +5,7 @@ import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.workDataOf
 import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.work.DownloadWorker
 import com.biskyt.mypodplayer.work.Jobs
 import java.io.File
@@ -54,8 +55,10 @@ class DownloadRecoveryTest {
     @After
     fun tearDown() = server.shutdown()
 
-    private fun episode(): Long = runBlocking {
-        val show = container.db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+    private fun episode(insertion: AdSettings.Insertion = AdSettings.Insertion.DETECT): Long = runBlocking {
+        val show = container.db.shows().insert(
+            ShowEntity(feedUrl = "https://a.example/rss", title = "A", ads = AdSettings(insertion = insertion))
+        )
         container.db.episodes().insertAll(
             listOf(EpisodeEntity(showId = show, guid = "1", title = "E", audioUrl = server.url("/e.mp3").toString()))
         ).single()
@@ -110,7 +113,8 @@ class DownloadRecoveryTest {
 
     @Test
     fun aRangeThatTheHostRefusesStartsAgain() = runBlocking {
-        val id = episode()
+        // Asked without adverts: a 4xx gets one more try with the app's own user agent.
+        val id = episode(AdSettings.Insertion.ASK)
         rangeStatus = 416
         part(id).apply { parentFile!!.mkdirs() }.writeBytes(audio.copyOfRange(0, 4_000))
         File(part(id).path.removeSuffix(".part") + ".size").writeText(audio.size.toString())

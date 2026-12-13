@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.1.0 (not released)
+- Prevent ad insertion is one choice: ask the provider, detect and remove, or off.
+- Test ad insertion suggests the best choice for a podcast.
+- Detecting inserted adverts no longer needs a transcript.
 - Settings › Skip log records each skip and each move in an episode, with the words near it.
 - Share sends the skip log and the scan log as one file.
 - Backups of your podcasts, played episodes, places, Up next and settings, daily by default.
@@ -48,7 +51,6 @@
 - The scan's progress shows how far the current step is.
 - The episode that plays stays in Up next until it ends.
 - "Scan later" is now "Queued for scan".
-- "Request without ad insertion" (on by default) asks for files in a way that some hosts fill with no adverts.
 - "Test ad insertion" in Podcast Settings tells you if the host inserts adverts, and if the app avoids them.
 - The app uses the word "podcast" everywhere, and its text is in plain English.
 - Settings has Default Podcast Settings for new podcasts, and can give them to all podcasts.

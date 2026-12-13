@@ -174,7 +174,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         Foreground.show(this, note, "Download: ${episode.title}")
         return try {
             val bytes = withContext(Dispatchers.IO) {
-                val resumed = resume(part) { range -> c.http.getAudio(episode.audioUrl, show.ads.withoutInsertedAds, range) }
+                val resumed = resume(part) { range -> c.http.getAudio(episode.audioUrl, show.ads.askWithoutAds, range) }
                 // The compare later asks with the other request: it must know which one the host took.
                 val agent = resumed.response.request.header("User-Agent")
                 c.db.episodes().setRequestWithoutAds(id, agent == Http.libraryAgent)

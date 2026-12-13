@@ -23,6 +23,7 @@ import androidx.media3.session.MediaSessionService
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.MainActivity
 import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.core.ads.Segments
 import com.biskyt.mypodplayer.core.ads.SkipReport
@@ -72,8 +73,8 @@ class PlaybackService : MediaSessionService() {
     private var current: EpisodeEntity? = null
     private var currentShow: ShowEntity? = null
 
-    /** The episode's show scans for adverts: with its scan off, nothing in it is skipped. */
-    private var showScans = false
+    /** The show's advert settings: they choose which found parts the player skips. */
+    private var ads = AdSettings(find = false, insertion = AdSettings.Insertion.OFF)
     private var skips = Skips()
     private var backMs = Settings().skipBackSeconds * 1000L
     private var forwardMs = Settings().skipForwardSeconds * 1000L
@@ -226,7 +227,7 @@ class PlaybackService : MediaSessionService() {
         c.queue.startPlaying(episode)
         val show = c.db.shows().get(episode.showId)
         currentShow = show
-        showScans = show?.ads?.find == true
+        ads = show?.ads ?: AdSettings(find = false, insertion = AdSettings.Insertion.OFF)
         // Read here too: the settings' first value can come after a headset's play starts the service.
         skips = c.settings.current().skips
         exo.playbackParameters = exo.playbackParameters.withSpeed(show?.speed ?: c.settings.current().speed)
@@ -246,7 +247,7 @@ class PlaybackService : MediaSessionService() {
             val episode = current ?: continue
             if (++ticks % SAVE_EVERY == 0) savePlace()
             val position = exo.currentPosition
-            val segment = if (showScans) Segments.skipAt(episode.segments, position, skips.kinds) else null
+            val segment = Segments.skipAt(ads.skippable(episode.segments), position, skips.kinds)
             if (segment != null && allowed.add(segment)) {
                 exo.seekTo(segment.endMs)
                 if (bleep) SkipSound.play(segment.kind)

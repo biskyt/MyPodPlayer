@@ -22,7 +22,7 @@ object Compare {
     const val MAX_BREAK_MS = 8 * 60_000L
 
     /**
-     * The adverts in [first] (a whole MP3 download), from [second] (a second download, whole or only a part).
+     * The adverts in [first] (a whole MP3 download), from [second] (a second download of the file, whole or a part).
      * @param secondFromStart true when [second] starts where the file starts (a whole file, or a first range).
      * @param secondToEnd true when [second] ends where the file ends (a whole file, or a last range).
      */

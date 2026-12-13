@@ -86,7 +86,7 @@ class DownloadsAndDefaultsTest {
     fun newShowsStartWithTheDefaultsAndTheyCanGoToEveryShow() = runBlocking {
         val first = container.feeds.subscribe(server.url("/feed").toString())
         assertEquals(PlayOrder.NEWEST_FIRST, container.db.shows().get(first)!!.playOrder)
-        assertEquals(true, container.db.shows().get(first)!!.ads.withoutInsertedAds)
+        assertEquals(com.biskyt.mypodplayer.core.ads.AdSettings.Insertion.DETECT, container.db.shows().get(first)!!.ads.insertion)
 
         container.settings.update { it.copy(showDefaults = it.showDefaults.copy(playOrder = PlayOrder.OLDEST_FIRST, keepDownloads = 5)) }
         container.applyDefaultsToAll()
@@ -104,6 +104,7 @@ class DownloadsAndDefaultsTest {
     @Test
     fun aHostThatRefusesADownloadToolGetsTheAppsOwnRequest() = runBlocking {
         val show = container.feeds.subscribe(server.url("/feed").toString(), addNewest = false)
+        container.saveShow(show) { it.copy(ads = it.ads.copy(insertion = com.biskyt.mypodplayer.core.ads.AdSettings.Insertion.ASK)) }
         val episode = container.db.episodes().forShow(show).first()
         val worker = TestListenableWorkerBuilder<DownloadWorker>(app).setInputData(workDataOf(Jobs.EPISODE to episode.id)).build()
         assertEquals(ListenableWorker.Result.success(), worker.doWork())

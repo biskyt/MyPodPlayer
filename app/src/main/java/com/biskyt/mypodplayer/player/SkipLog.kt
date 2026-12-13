@@ -145,14 +145,15 @@ class SkipRecorder(
 
     private fun finders(show: ShowEntity?): String {
         val ads = show?.ads ?: return "Podcast settings: not known."
-        if (!ads.find) return "Scan for adverts: off."
+        val insertion = "Ad insertion: ${ads.insertion.name.lowercase()}."
+        if (!ads.find) return "$insertion Scan for adverts: off."
         val area = when (ads.area) {
             AdSettings.Area.WHOLE -> "all"
             AdSettings.Area.EDGES -> "first ${ads.firstMinutes} and last ${ads.lastMinutes} min"
             AdSettings.Area.START -> "first ${ads.firstMinutes} min"
             AdSettings.Area.END -> "last ${ads.lastMinutes} min"
         }
-        return "Scan for adverts: $area; compare ${onOff(ads.compare)}, transcript ${onOff(ads.transcribe)}, " +
+        return "$insertion Scan for adverts: $area; transcript ${onOff(ads.transcribe)}, " +
             "intro and outro ${onOff(ads.introOutro)}."
     }
 

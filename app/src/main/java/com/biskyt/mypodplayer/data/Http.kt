@@ -3,6 +3,7 @@ package com.biskyt.mypodplayer.data
 import com.biskyt.mypodplayer.BuildConfig
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
 import okhttp3.Credentials
 import okhttp3.OkHttp
 import okhttp3.OkHttpClient
@@ -19,14 +20,14 @@ object Http {
      */
     val libraryAgent = "okhttp/${OkHttp.VERSION}"
 
-    /** The user agent of a show's downloads: [libraryAgent] for a download without inserted adverts. */
-    fun agentFor(withoutInsertedAds: Boolean) = if (withoutInsertedAds) libraryAgent else userAgent
+    /** The user agent of a show's downloads: [libraryAgent] when the show asks for no inserted adverts. */
+    fun agentFor(askWithoutAds: Boolean) = if (askWithoutAds) libraryAgent else userAgent
 
     /**
      * The user agent of the compare's second download: always the other one. An ad server chooses adverts by the
      * user agent, so the other one makes a difference more likely.
      */
-    fun otherAgent(withoutInsertedAds: Boolean) = agentFor(!withoutInsertedAds)
+    fun otherAgent(askWithoutAds: Boolean) = agentFor(!askWithoutAds)
 
     fun client(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -59,6 +60,13 @@ fun OkHttpClient.get(url: String, agent: String? = null, range: String? = null):
     return response
 }
 
+/**
+ * A client with its own connections. A host that puts adverts into files gave the same copy again on the same
+ * connection, and another copy on a new one (2026-12-13). So the compare's second download and each request of the
+ * ad insertion test use one. It keeps no idle connection: each one closes when its reply does.
+ */
+fun OkHttpClient.newConnections(): OkHttpClient = newBuilder().connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS)).build()
+
 /** The body of a reply as text. */
 fun OkHttpClient.text(url: String): String = get(url).use { it.body?.string() ?: throw HttpException(it.code, "Empty reply") }
 
@@ -66,10 +74,10 @@ fun OkHttpClient.text(url: String): String = get(url).use { it.body?.string() ?:
  * Asks for an episode's audio. Without inserted adverts, the request is a download tool's. A host that refuses that
  * request (4xx) gets the app's own request, so the download still works.
  */
-fun OkHttpClient.getAudio(url: String, withoutInsertedAds: Boolean, range: String? = null): Response = try {
-    get(url, agent = Http.agentFor(withoutInsertedAds), range = range)
+fun OkHttpClient.getAudio(url: String, askWithoutAds: Boolean, range: String? = null): Response = try {
+    get(url, agent = Http.agentFor(askWithoutAds), range = range)
 } catch (e: HttpException) {
-    if (!withoutInsertedAds || e.code !in 400..499) throw e
+    if (!askWithoutAds || e.code !in 400..499) throw e
     get(url, agent = Http.userAgent, range = range)
 }
 

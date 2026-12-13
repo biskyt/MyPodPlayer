@@ -12,7 +12,6 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.ads.Skips
 import com.biskyt.mypodplayer.core.schedule.DailyTime
 import java.util.Locale
@@ -168,8 +167,7 @@ private fun readSkips(p: Preferences) = defaults.skips.let { d ->
     Skips(p[Keys.skipAdverts] ?: d.adverts, p[Keys.skipIntros] ?: d.intros, p[Keys.skipOutros] ?: d.outros)
 }
 
-private fun readDefaults(saved: String) =
-    json.decodeFromString<ShowDefaults>(withoutOff(saved)).let { it.copy(ads = AdSettings.fromSaved(saved, it.ads)) }
+private fun readDefaults(saved: String) = json.decodeFromString<ShowDefaults>(withoutOff(saved))
 
 /** Writes [new]: each setting only when it differs from its default. Also drops the retired keys. */
 private fun write(p: MutablePreferences, new: Settings) {

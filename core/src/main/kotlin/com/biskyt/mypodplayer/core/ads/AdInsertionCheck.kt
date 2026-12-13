@@ -1,9 +1,10 @@
 package com.biskyt.mypodplayer.core.ads
 
 /**
- * Says what a host does with an episode, from the file sizes that it gave: two with the app's request, and two with
- * the download tool's request ("Request without ad insertion"). A host that puts adverts into the file gives a
- * different file, and so a different size, for each request.
+ * Says what a host does with an episode, from the file sizes that it gave: some with the app's request, and some with
+ * the download tool's request ("Ask the provider not to insert ads"). A host that puts adverts into the file gives a
+ * different file, and so a different size, for each request. Each request goes on a new connection: on the same
+ * connection, hosts gave the same copy again (2026-12-13).
  */
 object AdInsertionCheck {
     enum class Verdict {
@@ -17,11 +18,24 @@ object AdInsertionCheck {
         NONE_FOUND,
 
         /** The host gave no sizes. */
-        UNKNOWN,
+        UNKNOWN;
+
+        /** The ad insertion choice to suggest: asking works, else a compare finds the adverts, else none is needed. */
+        val best: AdSettings.Insertion? get() = when (this) {
+            BLOCKED -> AdSettings.Insertion.ASK
+            INSERTED_BOTH_WAYS -> AdSettings.Insertion.DETECT
+            NONE_FOUND -> AdSettings.Insertion.OFF
+            UNKNOWN -> null
+        }
     }
 
-    fun verdict(appSizes: List<Long>, withoutAdsSizes: List<Long>): Verdict {
-        if (appSizes.isEmpty() || withoutAdsSizes.isEmpty() || (appSizes + withoutAdsSizes).any { it <= 0 }) return Verdict.UNKNOWN
+    /** A size of 0 is a request that failed: the verdict comes from the others. */
+    fun verdict(app: List<Long>, withoutAds: List<Long>): Verdict {
+        val appSizes = app.filter { it > 0 }
+        val withoutAdsSizes = withoutAds.filter { it > 0 }
+        if (appSizes.size < 2) return Verdict.UNKNOWN
+        // The host refused every request without adverts: a compare of the app's requests is the only way.
+        if (withoutAdsSizes.isEmpty()) return if (appSizes.distinct().size > 1) Verdict.INSERTED_BOTH_WAYS else Verdict.NONE_FOUND
         val withoutAdsSteady = withoutAdsSizes.distinct().size == 1
         val appSteady = appSizes.distinct().size == 1
         return when {

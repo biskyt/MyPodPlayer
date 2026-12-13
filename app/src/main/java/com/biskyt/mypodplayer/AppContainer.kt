@@ -141,7 +141,7 @@ class AppContainer(
     suspend fun downloaded(episodeId: Long) {
         val episode = db.episodes().get(episodeId) ?: return
         val show = db.shows().get(episode.showId) ?: return
-        if (show.ads.find) analyse(episodeId)
+        if (show.ads.scans) analyse(episodeId)
     }
 
     /** Puts every unplayed download that is not in the queue into the queue: each time the app opens. */

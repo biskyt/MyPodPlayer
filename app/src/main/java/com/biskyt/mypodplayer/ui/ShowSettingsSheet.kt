@@ -44,8 +44,8 @@ fun ShowSettingsSheet(container: AppContainer, show: ShowEntity, onClose: () -> 
         onClose = onClose,
         onSave = { change -> scope.launch { container.saveShow(show.id, change) } },
         onOrder = { order -> scope.launch { container.feeds.setPlayOrder(show.id, order) } },
+        insertionTest = { AdInsertionButton(container, show) },
     ) {
-        AdInsertionButton(container, show)
         FeedAddress(container, show)
         if (show.clips.isNotEmpty()) {
             TextButton(onClick = {
@@ -90,6 +90,7 @@ private fun ShowOptionsSheet(
     /** Saves a change: it is made to the settings as they are when it is saved. */
     onSave: ((ShowEntity) -> ShowEntity) -> Unit,
     onOrder: (PlayOrder) -> Unit = { order -> onSave { it.copy(playOrder = order) } },
+    insertionTest: @Composable () -> Unit = {},
     extra: @Composable () -> Unit,
 ) {
     fun save(change: (ShowEntity) -> ShowEntity) = onSave(change)
@@ -144,21 +145,21 @@ private fun ShowOptionsSheet(
                 save { it.copy(autoDownload = on) }
             }
             StepperRow("Episodes to keep", show.keepDownloads, 1..20) { n -> save { it.copy(keepDownloads = n) } }
-            SwitchRow(
-                "Request without ad insertion",
-                show.ads.withoutInsertedAds,
-                "The app asks for the file as a download tool does. Some hosts then put in no adverts. " +
-                    "The podcast may then not count your download as a listen.",
-            ) { on -> ads { it.copy(withoutInsertedAds = on) } }
             Hint("Playback speed")
             val speeds = listOf<Float?>(null, 1.25f, 1.5f, 1.75f, 2f)
             ChoiceRow(speeds.map { it to (it?.let { s -> "$s×" } ?: "Normal") }, show.speed) { sp -> save { it.copy(speed = sp) } }
 
             SectionTitle("Adverts and sponsors")
+            Hint("Prevent ad insertion")
+            INSERTION_CHOICES.forEach { c ->
+                RadioRow(c.title, show.ads.insertion == c.insertion, c.detail) { ads { it.copy(insertion = c.insertion) } }
+            }
+            insertionTest()
             SwitchRow(
                 "Scan for adverts",
                 show.ads.find,
-                "The phone scans each episode after it downloads. Off: this podcast plays with its adverts. Settings › Skip chooses what is skipped.",
+                "The phone scans each episode after it downloads, for sponsor messages, intros and outros. " +
+                    "Settings › Skip chooses what is skipped.",
             ) { on ->
                 ads { it.copy(find = on) }
             }
@@ -178,13 +179,6 @@ private fun ShowOptionsSheet(
                 }
                 if (show.ads.area == AdSettings.Area.EDGES || show.ads.area == AdSettings.Area.END) {
                     StepperRow("Minutes at the end", show.ads.lastMinutes, 1..60) { m -> ads { it.copy(lastMinutes = m) } }
-                }
-                SwitchRow(
-                    "Compare two downloads",
-                    show.ads.compare,
-                    "Finds adverts that the host put in. The app downloads the scanned parts a second time."
-                ) { on ->
-                    ads { it.copy(compare = on) }
                 }
                 SwitchRow(
                     "Read transcript",
@@ -234,7 +228,28 @@ private fun FeedAddress(container: AppContainer, show: ShowEntity) {
     }
 }
 
-/** Tests whether the host puts adverts into this podcast's files, and whether "Request without ad insertion" avoids them. */
+/** One ad insertion choice, as Podcast Settings shows it. */
+private class InsertionChoice(val insertion: AdSettings.Insertion, val title: String, val detail: String? = null)
+
+/** The three ad insertion choices (the owner, 2026-12-13): only one is on. */
+private val INSERTION_CHOICES = listOf(
+    InsertionChoice(
+        AdSettings.Insertion.ASK,
+        "Ask the provider not to insert ads",
+        "Some providers then put in no ads. The podcast may then not count your download as a listen.",
+    ),
+    InsertionChoice(
+        AdSettings.Insertion.DETECT,
+        "Detect and remove ad insertion",
+        "The app downloads each episode a second time and skips the ads that differ.",
+    ),
+    InsertionChoice(AdSettings.Insertion.OFF, "Off"),
+)
+
+/**
+ * Tests what the host does with this podcast's newest episode: with the app's request, and with the request that asks
+ * for no adverts. It suggests the best ad insertion choice, with a button that sets it.
+ */
 @Composable
 private fun AdInsertionButton(container: AppContainer, show: ShowEntity) {
     val scope = rememberCoroutineScope()
@@ -251,16 +266,22 @@ private fun AdInsertionButton(container: AppContainer, show: ShowEntity) {
         },
         modifier = Modifier.padding(horizontal = 8.dp),
     ) { Text(if (testing) "Testing ad insertion…" else "Test ad insertion") }
-    verdict?.let {
-        Hint(
-            when (it) {
-                AdInsertionCheck.Verdict.BLOCKED ->
-                    "The host puts adverts into this podcast's files. \"Request without ad insertion\" avoids them."
-                AdInsertionCheck.Verdict.INSERTED_BOTH_WAYS ->
-                    "The host puts adverts into this podcast's files, also without ad insertion. Scan for adverts to skip them."
-                AdInsertionCheck.Verdict.NONE_FOUND -> "The host put no adverts into the files in this test."
-                AdInsertionCheck.Verdict.UNKNOWN -> "The host did not give the file sizes, so the test cannot tell."
-            },
-        )
+    val result = verdict ?: return
+    Hint(
+        when (result) {
+            AdInsertionCheck.Verdict.BLOCKED -> "The host puts adverts into this podcast's files, and leaves them out when asked."
+            AdInsertionCheck.Verdict.INSERTED_BOTH_WAYS -> "The host puts adverts into this podcast's files, also when asked not to."
+            AdInsertionCheck.Verdict.NONE_FOUND -> "The host put no adverts into the files in this test."
+            AdInsertionCheck.Verdict.UNKNOWN -> "The host did not give the file sizes, so the test cannot tell."
+        },
+    )
+    val best = result.best ?: return
+    val name = INSERTION_CHOICES.first { it.insertion == best }.title
+    if (show.ads.insertion == best) {
+        Hint("Best choice: \"$name\". This podcast uses it.")
+    } else {
+        TextButton(onClick = {
+            scope.launch { container.saveShow(show.id) { it.copy(ads = it.ads.copy(insertion = best)) } }
+        }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Use the best choice: \"$name\"") }
     }
 }
