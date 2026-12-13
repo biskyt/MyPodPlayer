@@ -2,7 +2,7 @@ package com.biskyt.mypodplayer.data
 
 import androidx.test.core.app.ApplicationProvider
 import com.biskyt.mypodplayer.PodApp
-import com.biskyt.mypodplayer.core.queue.QueueMode
+import com.biskyt.mypodplayer.core.queue.Priorities
 import com.biskyt.mypodplayer.work.extension
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -39,8 +39,8 @@ class QueueAndFilesTest {
         val b = db.shows().insert(ShowEntity(feedUrl = "https://b.example/rss", title = "B"))
         val aIds = db.episodes().insertAll((1..3).map { episode(a, it) })
         val bId = db.episodes().insertAll(listOf(episode(b, 1))).single()
-        // The downloads start oldest first, but the show plays newest first. B takes its turn after A's first episode.
-        for (id in aIds + bId) container.download(listOf(id))
+        // The downloads start together. The show plays newest first, and B takes its turn after A's first episode.
+        container.download(aIds + bId)
         assertEquals(listOf(aIds[2], bId, aIds[1], aIds[0]), container.queue.ids())
 
         // An episode taken out of the queue loses its download, so no download is left out of the queue.
@@ -111,11 +111,13 @@ class QueueAndFilesTest {
     }
 
     @Test
-    fun savedDefaultsWithOffKeepTheirOtherSettings() {
+    fun savedDefaultsWithAQueueModeGetAPriority() {
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-        val saved = """{"playOrder":"OLDEST_FIRST","queueMode":"OFF","keepDownloads":7}"""
-        val defaults = json.decodeFromString<ShowDefaults>(withoutOff(saved))
-        assertEquals(com.biskyt.mypodplayer.core.queue.QueueMode.ROTATION, defaults.queueMode)
+        fun read(saved: String) = json.decodeFromString<ShowDefaults>(withPriority(saved))
+        // "Next" is "Always next" now. Other modes, also the "Off" of the first builds, are the default priority.
+        assertEquals(Priorities.ALWAYS_NEXT, read("""{"queueMode":"NEXT"}""").priority)
+        val defaults = read("""{"playOrder":"OLDEST_FIRST","queueMode":"OFF","keepDownloads":7}""")
+        assertEquals(Priorities.DEFAULT, defaults.priority)
         assertEquals(7, defaults.keepDownloads)
         assertEquals(com.biskyt.mypodplayer.core.queue.PlayOrder.OLDEST_FIRST, defaults.playOrder)
     }
@@ -166,8 +168,7 @@ class ShowDefaultsTest {
             feedUrl = "https://a.example/rss",
             title = "A",
             playOrder = com.biskyt.mypodplayer.core.queue.PlayOrder.OLDEST_FIRST,
-            queueMode = com.biskyt.mypodplayer.core.queue.QueueMode.EARLY,
-            queuePosition = 5,
+            priority = 1,
             autoDownload = false,
             keepDownloads = 7,
             speed = 1.5f,

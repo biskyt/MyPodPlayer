@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.biskyt.mypodplayer.core.ads.Skips
+import com.biskyt.mypodplayer.core.queue.Priorities
 import com.biskyt.mypodplayer.core.schedule.DailyTime
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
@@ -168,7 +169,7 @@ private fun readSkips(p: Preferences) = defaults.skips.let { d ->
     Skips(p[Keys.skipAdverts] ?: d.adverts, p[Keys.skipIntros] ?: d.intros, p[Keys.skipOutros] ?: d.outros, p[Keys.skipPromos] ?: d.promos)
 }
 
-private fun readDefaults(saved: String) = json.decodeFromString<ShowDefaults>(withoutOff(saved))
+private fun readDefaults(saved: String) = json.decodeFromString<ShowDefaults>(withPriority(saved))
 
 /** Writes [new]: each setting only when it differs from its default. Also drops the retired keys. */
 private fun write(p: MutablePreferences, new: Settings) {
@@ -215,8 +216,11 @@ internal object KeepOnlyChoices : DataMigration<Preferences> {
     override suspend fun cleanUp() = Unit
 }
 
-/** Saved defaults from an earlier build can have the queue mode "Off", which is gone: it is Rotation now, and the rest stays. */
-internal fun withoutOff(savedDefaults: String) = savedDefaults.replace("\"queueMode\":\"OFF\"", "\"queueMode\":\"ROTATION\"")
+/**
+ * Saved defaults from before build 23 have a queue mode in place of a priority: "Next" is "Always next" now, and the
+ * other modes are the default priority, which a value with no priority gets anyway.
+ */
+internal fun withPriority(savedDefaults: String) = savedDefaults.replace("\"queueMode\":\"NEXT\"", "\"priority\":${Priorities.ALWAYS_NEXT}")
 
 /**
  * The speech models that the app can use. The app chooses one itself (the owner, 2026-12-12: "The final app will auto

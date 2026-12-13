@@ -302,7 +302,7 @@ private fun rememberEpisodeActions(
                     )
                 }
                 add(withEpisode("Play next", EpisodeAction.Role.PLAY_NEXT) { container.queue.playNext(it) })
-                add(withEpisode("Back to its turn in the rotation") { container.queue.addByRule(it) })
+                add(withEpisode("Back to its turn") { container.queue.addByRule(it) })
                 add(withEpisode("Move to the end") { container.queue.playLast(it) })
                 // One Delete (the owner, 2026-12-13): every download is in Up next, so the delete takes it out too. The
                 // episode that plays now stays in the list until it ends.

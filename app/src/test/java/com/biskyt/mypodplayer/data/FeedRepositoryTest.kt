@@ -3,7 +3,7 @@ package com.biskyt.mypodplayer.data
 import androidx.test.core.app.ApplicationProvider
 import com.biskyt.mypodplayer.PodApp
 import com.biskyt.mypodplayer.core.queue.PlayOrder
-import com.biskyt.mypodplayer.core.queue.QueueMode
+import com.biskyt.mypodplayer.core.queue.Priorities
 import com.biskyt.mypodplayer.testutil.DAY
 import com.biskyt.mypodplayer.testutil.rss
 import kotlinx.coroutines.runBlocking
@@ -61,17 +61,18 @@ class FeedRepositoryTest {
         container.feeds.subscribe(url("a"))
         container.feeds.subscribe(url("b"))
         val c = container.feeds.subscribe(url("c"))
-        container.db.shows().get(c)!!.let { container.db.shows().update(it.copy(queueMode = QueueMode.NEXT)) }
         assertEquals(listOf("A 1", "B 1", "C 1"), queueTitles())
+        // C plays always next: its episode goes to the top.
+        container.saveShow(c) { it.copy(priority = Priorities.ALWAYS_NEXT) }
+        assertEquals(listOf("C 1", "A 1", "B 1"), queueTitles())
 
-        // A brings three new episodes at once. C brings one: it would play next, but C 1 still waits, so C 2 waits
-        // for the next round. A's new episodes take a round each.
+        // A brings three new episodes at once: they take turns with B. C brings one: it waits after C 1, at the top.
         feeds["a"] = rss("A", 4, now)
         feeds["c"] = rss("C", 2, now)
         assertEquals(4, container.refreshAll())
-        assertEquals(listOf("A 1", "B 1", "C 1", "A 2", "C 2", "A 3", "A 4"), queueTitles())
+        assertEquals(listOf("C 1", "C 2", "A 1", "B 1", "A 2", "A 3", "A 4"), queueTitles())
 
-        // Once the first round has played, a new episode of C plays next.
+        // Later, a new episode of C still plays next.
         container.queue.replaceAll(container.queue.ids().drop(5))
         feeds["c"] = rss("C", 3, now + 1000)
         container.refreshAll()

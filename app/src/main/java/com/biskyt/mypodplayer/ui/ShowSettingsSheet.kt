@@ -28,7 +28,7 @@ import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.ads.AdInsertionCheck
 import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.queue.PlayOrder
-import com.biskyt.mypodplayer.core.queue.QueueMode
+import com.biskyt.mypodplayer.core.queue.Priorities
 import com.biskyt.mypodplayer.data.ShowDefaults
 import com.biskyt.mypodplayer.data.ShowEntity
 import kotlinx.coroutines.launch
@@ -120,23 +120,10 @@ private fun ShowOptionsSheet(
                 },
             )
 
-            SectionTitle("Where episodes go in the queue")
-            ChoiceRow(
-                listOf(QueueMode.NEXT to "Next", QueueMode.EARLY to "Early", QueueMode.ROTATION to "Rotation"),
-                show.queueMode,
-            ) { mode -> save { it.copy(queueMode = mode) } }
-            Hint(
-                when (show.queueMode) {
-                    QueueMode.NEXT ->
-                        "A new episode plays next. If the queue has an episode of this podcast, the new one waits for the next rotation."
-                    QueueMode.EARLY ->
-                        "A new episode goes in at place ${show.queuePosition}. " +
-                            "If the queue has an episode of this podcast, the new one waits for the next rotation."
-                    QueueMode.ROTATION -> "A new episode waits until each other podcast in the queue plays once."
-                },
-            )
-            if (show.queueMode == QueueMode.EARLY) {
-                StepperRow("Place in the queue", show.queuePosition, 2..20) { p -> save { it.copy(queuePosition = p) } }
+            SectionTitle("Priority in Up next")
+            Hint("A higher priority plays more often. No episode waits for ever.")
+            PRIORITY_CHOICES.forEach { c ->
+                RadioRow(c.title, show.priority == c.priority, c.detail) { save { it.copy(priority = c.priority) } }
             }
 
             SectionTitle("Downloads and playback")
@@ -212,6 +199,28 @@ private val SCAN_CHOICES = listOf(
 
 /** One ad insertion choice, as Podcast Settings shows it. */
 private class InsertionChoice(val insertion: AdSettings.Insertion, val title: String, val detail: String? = null)
+
+private class PriorityChoice(val priority: Int, val title: String, val detail: String)
+
+/** The priorities, with how often each plays (`Priorities.share`). */
+private val PRIORITY_CHOICES = listOf(
+    PriorityChoice(Priorities.ALWAYS_NEXT, "Always next", "Each new episode plays next, and stays next until it plays."),
+) + Priorities.RANGE.map { p ->
+    val title = when (p) {
+        Priorities.RANGE.first -> "$p: highest"
+        Priorities.DEFAULT -> "$p: normal"
+        Priorities.RANGE.last -> "$p: lowest"
+        else -> "$p"
+    }
+    val detail = if (p ==
+        Priorities.RANGE.last
+    ) {
+        "Plays least often."
+    } else {
+        "Plays about ${Priorities.share(p)} times as often as priority 5."
+    }
+    PriorityChoice(p, title, detail)
+}
 
 /** The three ad insertion choices (the owner, 2026-12-13): only one is on. */
 private val INSERTION_CHOICES = listOf(

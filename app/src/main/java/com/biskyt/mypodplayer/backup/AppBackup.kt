@@ -7,7 +7,7 @@ import com.biskyt.mypodplayer.core.ads.Repeated
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.core.feed.Opml
 import com.biskyt.mypodplayer.core.queue.PlayOrder
-import com.biskyt.mypodplayer.core.queue.QueueMode
+import com.biskyt.mypodplayer.core.queue.Priorities
 import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeEntity
@@ -44,8 +44,9 @@ data class AppBackup(
         val feedUrl: String,
         val title: String,
         val subscribedAt: Long,
-        val queueMode: QueueMode,
-        val queuePosition: Int,
+        /** A backup from before build 23 has a queue mode in place of a priority: "NEXT" is "Always next". */
+        val queueMode: String? = null,
+        val priority: Int = Priorities.ofQueueMode(queueMode),
         val playOrder: PlayOrder,
         val autoDownload: Boolean,
         val keepDownloads: Int,
@@ -118,8 +119,8 @@ data class AppBackup(
         }
 
         private fun show(s: ShowEntity, episodes: List<EpisodeState>, inQueue: Set<Long>) = Show(
-            feedUrl = s.feedUrl, title = s.title, subscribedAt = s.subscribedAt, queueMode = s.queueMode,
-            queuePosition = s.queuePosition, playOrder = s.playOrder, autoDownload = s.autoDownload,
+            feedUrl = s.feedUrl, title = s.title, subscribedAt = s.subscribedAt, priority = s.priority,
+            playOrder = s.playOrder, autoDownload = s.autoDownload,
             keepDownloads = s.keepDownloads, ads = s.ads, clips = s.clips, speed = s.speed,
             episodes = episodes.map { e ->
                 val whole = e.id in inQueue || e.positionMs > 0
@@ -158,9 +159,14 @@ data class AppBackup(
                 val show = db.shows().get(id) ?: return@forEachIndexed
                 db.shows().update(
                     show.copy(
-                        queueMode = saved.queueMode, queuePosition = saved.queuePosition, playOrder = saved.playOrder,
-                        autoDownload = saved.autoDownload, keepDownloads = saved.keepDownloads, ads = saved.ads,
-                        clips = saved.clips, speed = saved.speed, subscribedAt = saved.subscribedAt,
+                        priority = Priorities.valid(saved.priority),
+                        playOrder = saved.playOrder,
+                        autoDownload = saved.autoDownload,
+                        keepDownloads = saved.keepDownloads,
+                        ads = saved.ads,
+                        clips = saved.clips,
+                        speed = saved.speed,
+                        subscribedAt = saved.subscribedAt,
                     ),
                 )
                 // One transaction for each show: a large library has thousands of episodes.

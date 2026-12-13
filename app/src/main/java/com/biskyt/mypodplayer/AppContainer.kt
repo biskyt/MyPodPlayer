@@ -343,10 +343,14 @@ class AppContainer(
 
     /**
      * Changes a show's settings, then tops up its downloads: its download settings can have changed. The change is made
-     * to the row as it is now, so that a change made a moment before (such as the order) stays.
+     * to the row as it is now, so that a change made a moment before (such as the order) stays. A new priority gives
+     * the show's episodes in Up next new turns at once.
      */
     suspend fun saveShow(showId: Long, change: (ShowEntity) -> ShowEntity) {
-        db.withTransaction { db.shows().get(showId)?.let { db.shows().update(change(it)) } }
+        val before = db.withTransaction {
+            db.shows().get(showId)?.also { db.shows().update(change(it)) }
+        }
+        if (before != null && db.shows().get(showId)?.priority != before.priority) queue.takeNewTurns(listOf(showId))
         topUpDownloads(setOf(showId))
     }
 
@@ -356,6 +360,7 @@ class AppContainer(
         val shows = db.shows().subscribed()
         db.withTransaction { shows.forEach { db.shows().update(defaults.applyTo(it)) } }
         shows.filter { it.playOrder != defaults.playOrder }.forEach { feeds.setPlayOrder(it.id, defaults.playOrder, notify = false) }
+        queue.takeNewTurns(shows.filter { it.priority != defaults.priority }.map { it.id })
         topUpDownloads()
     }
 

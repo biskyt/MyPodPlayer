@@ -38,7 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.biskyt.mypodplayer.AppContainer
-import com.biskyt.mypodplayer.core.queue.QueueMode
+import com.biskyt.mypodplayer.core.queue.Priorities
 
 /** The subscribed shows, as a grid of their art. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,10 +90,10 @@ fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> 
                         ) {
                             Art(show.imageUrl, 160.dp, Modifier.fillMaxWidth().aspectRatio(1f), corner = 16.dp)
                         }
-                        val badge = when (show.queueMode) {
-                            QueueMode.NEXT -> "Next"
-                            QueueMode.EARLY -> "#${show.queuePosition}"
-                            QueueMode.ROTATION -> null
+                        val badge = when (show.priority) {
+                            Priorities.ALWAYS_NEXT -> "Next"
+                            Priorities.DEFAULT -> null
+                            else -> "Priority ${show.priority}"
                         }
                         if (off) {
                             Surface(

@@ -31,7 +31,7 @@ class CarLibraryTest {
         )
         val (b1, b2, a1) = c.db.episodes().insertAll(listOf(episode(b, "b1", 1), episode(b, "b2", 2), episode(a, "a1", 3)))
         c.db.episodes().insertAll(listOf(episode(a, "a0", 0, played = true)))
-        c.db.queue().replace(listOf(a1, b1))
+        c.db.queue().replaceIds(listOf(a1, b1))
         val library = CarLibrary(c)
 
         assertEquals(listOf("Up next", "Podcasts"), library.children(CarLibrary.ROOT).map { it.mediaMetadata.title.toString() })
@@ -49,7 +49,7 @@ class CarLibraryTest {
         // Voice search: no words plays Up next; a podcast's name its episode in Up next, else its newest unplayed.
         assertEquals(a1, library.search(""))
         assertEquals(b1, library.search("bread talk"))
-        c.db.queue().replace(listOf(a1))
+        c.db.queue().replaceIds(listOf(a1))
         assertEquals(b2, library.search("Play Bread Talk"))
         assertEquals(null, library.search("nothing like this"))
         // The longest name in the words wins: "Bread" must not win over "Bread Talk".

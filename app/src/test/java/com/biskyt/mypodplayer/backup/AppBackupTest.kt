@@ -76,8 +76,13 @@ class AppBackupTest {
             settings = emptyList(),
             shows = listOf(
                 AppBackup.Show(
-                    "https://me:secret@feeds.example/private", "Paid", 0, com.biskyt.mypodplayer.core.queue.QueueMode.ROTATION, 3,
-                    com.biskyt.mypodplayer.core.queue.PlayOrder.NEWEST_FIRST, true, 3, com.biskyt.mypodplayer.core.ads.AdSettings(),
+                    "https://me:secret@feeds.example/private",
+                    "Paid",
+                    0,
+                    playOrder = com.biskyt.mypodplayer.core.queue.PlayOrder.NEWEST_FIRST,
+                    autoDownload = true,
+                    keepDownloads = 3,
+                    ads = com.biskyt.mypodplayer.core.ads.AdSettings(),
                 ),
             ),
             queue = listOf(AppBackup.Ref("https://me:secret@feeds.example/private", "1")),
@@ -85,5 +90,23 @@ class AppBackupTest {
         val shared = BackupFiles.withoutPasswords(backup)
         assertEquals("https://feeds.example/private", shared.shows.single().feedUrl)
         assertEquals("https://feeds.example/private", shared.queue.single().feedUrl)
+    }
+
+    @Test
+    fun anOlderBackupsNextIsAlwaysNext() {
+        fun priority(json: String) = AppBackup.decode(
+            java.io.ByteArrayOutputStream().also { out ->
+                java.util.zip.GZIPOutputStream(out).use { it.write(json.toByteArray()) }
+            }.toByteArray().inputStream(),
+        ).shows.single().priority
+        fun backup(show: String) =
+            """{"madeAt":0,"settings":[],"queue":[],"shows":[{"feedUrl":"https://a.example","title":"A","subscribedAt":0,""" +
+                """"playOrder":"NEWEST_FIRST","autoDownload":true,"keepDownloads":3,"ads":{}$show}]}"""
+        assertEquals(
+            com.biskyt.mypodplayer.core.queue.Priorities.ALWAYS_NEXT,
+            priority(backup(""","queueMode":"NEXT","queuePosition":3"""))
+        )
+        assertEquals(com.biskyt.mypodplayer.core.queue.Priorities.DEFAULT, priority(backup(""","queueMode":"EARLY","queuePosition":5""")))
+        assertEquals(1, priority(backup(""","priority":1""")))
     }
 }

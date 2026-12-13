@@ -26,8 +26,8 @@ import com.biskyt.mypodplayer.core.ads.Repeated
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.core.queue.CatchUpEpisode
 import com.biskyt.mypodplayer.core.queue.PlayOrder
+import com.biskyt.mypodplayer.core.queue.Priorities
 import com.biskyt.mypodplayer.core.queue.QueueItem
-import com.biskyt.mypodplayer.core.queue.QueueMode
 import com.biskyt.mypodplayer.core.queue.ShowRule
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.Json
@@ -45,8 +45,8 @@ data class ShowEntity(
     val subscribedAt: Long = System.currentTimeMillis(),
     val checkedAt: Long = 0,
     val checkError: String? = null,
-    val queueMode: QueueMode = QueueMode.ROTATION,
-    val queuePosition: Int = 3,
+    /** How often the show's episodes play ([Priorities]): [Priorities.ALWAYS_NEXT], or 1 (most often) to 5. */
+    @ColumnInfo(defaultValue = "3") val priority: Int = Priorities.DEFAULT,
     @ColumnInfo(defaultValue = "NEWEST_FIRST") val playOrder: PlayOrder = PlayOrder.NEWEST_FIRST,
     val autoDownload: Boolean = true,
     /** The unplayed episodes to keep downloaded (`CatchUp.ready`), from 1. */
@@ -57,7 +57,7 @@ data class ShowEntity(
     /** Playback speed for this show; null uses the app's speed. */
     val speed: Float? = null,
 ) {
-    val rule get() = ShowRule(queueMode, queuePosition)
+    val rule get() = ShowRule(priority)
 }
 
 /** A download that failed all its tries is tried again by the next top-up after this time: 6 hours. */
@@ -118,7 +118,12 @@ data class EpisodeEntity(
 )
 
 @Entity(tableName = "queue")
-data class QueueEntry(@PrimaryKey val episodeId: Long, val position: Int)
+data class QueueEntry(
+    @PrimaryKey val episodeId: Long,
+    val position: Int,
+    /** The episode's turn in the rotation ([QueuePlanner]): the queue is in turn order, apart from the user's moves. */
+    @ColumnInfo(defaultValue = "0") val turn: Long = 0,
+)
 
 /** What a backup keeps of an episode (no description: the feed gives it again). */
 data class EpisodeState(
@@ -411,7 +416,7 @@ interface EpisodeDao {
 
 @Dao
 interface QueueDao {
-    @Query("SELECT q.episodeId, e.showId FROM queue q JOIN episode e ON e.id = q.episodeId ORDER BY q.position")
+    @Query("SELECT q.episodeId, e.showId, q.turn FROM queue q JOIN episode e ON e.id = q.episodeId ORDER BY q.position")
     suspend fun items(): List<QueueItem>
 
     @Query("SELECT episodeId FROM queue ORDER BY position")
@@ -424,15 +429,21 @@ interface QueueDao {
     suspend fun insertAll(entries: List<QueueEntry>)
 
     @Transaction
-    suspend fun replace(episodeIds: List<Long>) {
+    suspend fun replaceIds(episodeIds: List<Long>) {
         clear()
-        insertAll(episodeIds.mapIndexed { i, id -> QueueEntry(id, i) })
+        insertAll(episodeIds.mapIndexed { i, id -> QueueEntry(id, i, i * Priorities.STEP) })
+    }
+
+    @Transaction
+    suspend fun replace(items: List<QueueItem>) {
+        clear()
+        insertAll(items.mapIndexed { i, item -> QueueEntry(item.episodeId, i, item.turn) })
     }
 }
 
 @Database(
     entities = [ShowEntity::class, EpisodeEntity::class, QueueEntry::class],
-    version = 4,
+    version = 6,
     exportSchema = true,
     autoMigrations = [
         // 2: each show's play order (newest or oldest unplayed first), from the column's default.
@@ -441,6 +452,10 @@ interface QueueDao {
         AutoMigration(from = 2, to = 3),
         // 4: no "most in the queue" limit and no "Off" (the owner, 2026-12-12: every download is in the queue).
         AutoMigration(from = 3, to = 4, spec = PodDatabase.To4::class),
+        // 5: each show's priority, and each queued episode's turn (the owner, 2026-12-13).
+        AutoMigration(from = 4, to = 5, spec = PodDatabase.To5::class),
+        // 6: the queue modes go: the priority has taken their place.
+        AutoMigration(from = 5, to = 6, spec = PodDatabase.To6::class),
     ],
 )
 @TypeConverters(Converters::class)
@@ -459,6 +474,18 @@ abstract class PodDatabase : RoomDatabase() {
             db.execSQL("UPDATE show SET queueMode = 'ROTATION' WHERE queueMode = 'OFF'")
         }
     }
+
+    /** "Next" becomes "Always next", and the rest the default priority. The queue keeps its order. */
+    class To5 : AutoMigrationSpec {
+        override fun onPostMigrate(db: SupportSQLiteDatabase) {
+            db.execSQL("UPDATE show SET priority = ${Priorities.ALWAYS_NEXT} WHERE queueMode = 'NEXT'")
+            db.execSQL("UPDATE queue SET turn = position * ${Priorities.STEP}")
+        }
+    }
+
+    @DeleteColumn(tableName = "show", columnName = "queueMode")
+    @DeleteColumn(tableName = "show", columnName = "queuePosition")
+    class To6 : AutoMigrationSpec
 
     abstract fun shows(): ShowDao
 

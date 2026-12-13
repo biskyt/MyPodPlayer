@@ -1,152 +1,145 @@
 package com.biskyt.mypodplayer.core.queue
 
-/** Where a show's new episodes go in the queue. */
-enum class QueueMode {
-    /** The new episode plays next, if the show has no other episode before it in the queue. */
-    NEXT,
+/**
+ * How often each show's episodes play (the owner, 2026-12-13). Priority 1 plays most often and 5 least. A priority's
+ * share is the number of its episodes that play for one of priority 5: 8, 5, 3, 2 and 1, so each step down is about
+ * half to two thirds of the one above. Shows with the same priority get the same share. [ALWAYS_NEXT] puts each new
+ * episode at the top, where it stays until it plays.
+ */
+object Priorities {
+    const val ALWAYS_NEXT = 0
+    const val DEFAULT = 3
+    val RANGE = 1..5
+    private val SHARES = intArrayOf(8, 5, 3, 2, 1)
 
-    /** The new episode goes in at a set place ([ShowRule.position]), such as the 3rd item. */
-    EARLY,
+    /** A whole number of turns for every share (8, 5, 3, 2 and 1 all divide 120), so turns are whole numbers. */
+    private const val TURN = 120L
 
-    /** The new episode waits for its turn: after one episode of every other show in the queue. */
-    ROTATION,
+    /** The episodes of [priority] that play for one of priority 5. */
+    fun share(priority: Int): Int = SHARES[priority.coerceIn(RANGE) - 1]
+
+    /** The turns from one episode of a show to its next: a larger share has a shorter step. "Always next" has none. */
+    fun step(priority: Int): Long = if (priority == ALWAYS_NEXT) 0 else TURN / share(priority)
+
+    /** The step of the default priority. */
+    val STEP = step(DEFAULT)
+
+    /** [priority] if it is one, else the default: for a value read from a file. */
+    fun valid(priority: Int) = if (priority == ALWAYS_NEXT || priority in RANGE) priority else DEFAULT
+
+    /** The priority of a show saved before priorities (build 23): "Next" is "Always next", the other modes the default. */
+    fun ofQueueMode(mode: String?) = if (mode == "NEXT") ALWAYS_NEXT else DEFAULT
 }
 
-/**
- * A show's queue settings.
- * @param position For [QueueMode.EARLY]: the place in the queue, counted from 1 (1 plays next).
- */
-data class ShowRule(val mode: QueueMode = QueueMode.ROTATION, val position: Int = 3)
+/** A show's queue settings: its priority ([Priorities]). */
+data class ShowRule(val priority: Int = Priorities.DEFAULT) {
+    val alwaysNext get() = priority == Priorities.ALWAYS_NEXT
+}
 
-/** One episode in the queue. */
-data class QueueItem(val episodeId: Long, val showId: Long)
+/** One episode in the queue, with its turn ([QueuePlanner]). */
+data class QueueItem(val episodeId: Long, val showId: Long, val turn: Long = 0)
 
 /**
- * Puts new episodes into the queue so that the shows take turns.
+ * Puts new episodes into the queue by their shows' priorities, as weighted fair queueing does.
  *
- * The queue is seen as rounds. An episode's round is the number of episodes of its own show before it in the queue.
- * So the first episode of each show is in round 0, the second in round 1, and so on. A new episode of a show goes into
- * the round after that show's last episode in the queue, and never before an episode of an earlier round. So many new
- * episodes of one show never fill the top of the queue: every other show with an episode in the queue plays once first.
+ * Each episode in the queue has a turn, and the queue is in turn order. The current turn ([now]) is the turn of the
+ * episode that plays now (self-clocked fair queueing). A new episode's turn is its show's last turn in the queue (or
+ * the current turn, if that is later) plus its show's step ([Priorities.step]). So a show with a larger share gets more
+ * turns, and shows with the same priority take turns. The new episode goes after every episode with the same turn or
+ * an earlier one.
  *
- * In its round, the show's [QueueMode] sets the place: [QueueMode.NEXT] at the start, [QueueMode.EARLY] at its set
- * place if the round reaches it, and [QueueMode.ROTATION] at the end. Two episodes of one show are never put next to
- * each other when another place in the round can keep them apart.
+ * Nothing waits for ever: a new episode never gets a turn before the current one, and the current turn only moves on,
+ * as the episodes play in turn order. So an episode in the queue moves down only by a set number of places, however
+ * many new episodes come in.
  *
- * Positions count from 0, which is the episode that plays next. The app gives only the part of the queue after the
- * episode that plays now. That episode's show is [nowPlayingShow], so that a new episode of the same show does not
- * play straight after it.
+ * An [Priorities.ALWAYS_NEXT] show's episode goes to the top, after the other "always next" episodes, and stays there
+ * until it plays.
+ *
+ * The user's own moves stay: a moved episode takes the turn of its new neighbour, so the queue stays in turn order.
+ * The functions take the part of the queue after the episode that plays now, and that episode's turn as `now`. With
+ * no episode that plays, the current turn is the one before the top's.
  */
 object QueuePlanner {
     data class Result(val queue: List<QueueItem>, val added: Boolean)
 
-    fun insert(queue: List<QueueItem>, item: QueueItem, rule: ShowRule, nowPlayingShow: Long? = null): Result {
+    /** The current turn: [now], else the turn before the top episode's (its turn less its show's step). */
+    private fun current(queue: List<QueueItem>, rules: (Long) -> ShowRule, now: Long?) =
+        now ?: queue.firstOrNull()?.let { it.turn - Priorities.step(rules(it.showId).priority) } ?: 0
+
+    fun insert(queue: List<QueueItem>, item: QueueItem, rules: (Long) -> ShowRule, now: Long? = null): Result {
         if (queue.any { it.episodeId == item.episodeId }) return Result(queue, added = false)
-        val position = placeFor(queue, item.showId, rule, nowPlayingShow)
-        return Result(queue.toMutableList().apply { add(position, item) }, added = true)
+        val current = current(queue, rules, now)
+        val at: Int
+        val turn: Long
+        if (rules(item.showId).alwaysNext) {
+            // After the other "always next" episodes, before every other episode, also those with the current turn.
+            at = queue.indexOfFirst { !rules(it.showId).alwaysNext }.let { if (it < 0) queue.size else it }
+            turn = queue.getOrNull(at - 1)?.turn ?: minOf(current, queue.getOrNull(at)?.turn ?: current)
+        } else {
+            val last = queue.filter { it.showId == item.showId }.maxOfOrNull { it.turn } ?: current
+            turn = maxOf(current, last) + Priorities.step(rules(item.showId).priority)
+            at = queue.indexOfFirst { it.turn > turn }.let { if (it < 0) queue.size else it }
+        }
+        return Result(queue.toMutableList().apply { add(at, item.copy(turn = turn)) }, added = true)
     }
 
     /** Adds many episodes, in the order given (give them oldest first, so that a show keeps its own order). */
-    fun insertAll(queue: List<QueueItem>, items: List<QueueItem>, rules: (Long) -> ShowRule, nowPlayingShow: Long? = null,): Result {
+    fun insertAll(queue: List<QueueItem>, items: List<QueueItem>, rules: (Long) -> ShowRule, now: Long? = null): Result {
         var current = queue
         var any = false
         for (item in items) {
-            val step = insert(current, item, rules(item.showId), nowPlayingShow)
+            val step = insert(current, item, rules, now)
             current = step.queue
             any = any || step.added
         }
         return Result(current, any)
     }
 
-    /** The place for a new episode of [showId], from 0 (plays next) to the queue's size (plays last). */
-    fun placeFor(queue: List<QueueItem>, showId: Long, rule: ShowRule, nowPlayingShow: Long? = null): Int {
-        val rounds = roundsOf(queue)
-        val round = queue.count { it.showId == showId }
-        val lastOwn = queue.indexOfLast { it.showId == showId }
-        val roundStart = if (round == 0) 0 else endOfRound(rounds, round - 1)
-        val lower = maxOf(lastOwn + 1, roundStart)
-        val upper = maxOf(lower, endOfRound(rounds, round))
-        val wanted = when (rule.mode) {
-            QueueMode.NEXT -> lower
-            QueueMode.EARLY -> (rule.position - 1).coerceIn(lower, upper)
-            QueueMode.ROTATION -> upper
-        }
-        return apart(queue, wanted, upper, showId, nowPlayingShow)
-    }
-
     /**
-     * Adds [items] of one show by its [rule], each in the show's order ([rank]: lower plays first). An item with a
-     * later episode of its show already in the queue goes just before the first such episode. Any other item goes in
-     * by the rule. Nothing that is in the queue moves, so the user's own order stays.
+     * Adds [items] of one show, each in the show's order ([rank]: lower plays first). An item with a later episode of
+     * its show already in the queue goes just before the first such episode, with its turn. The others go in by the
+     * show's priority, in the show's order. Nothing that is in the queue moves, so the user's own order stays.
      */
     fun insertInOrder(
         queue: List<QueueItem>,
         items: List<QueueItem>,
-        rule: ShowRule,
         rank: (Long) -> Int,
-        nowPlayingShow: Long? = null,
+        rules: (Long) -> ShowRule,
+        now: Long? = null,
     ): Result {
         var current = queue
         var any = false
-        for (item in items) {
+        for (item in items.sortedBy { rank(it.episodeId) }) {
             if (current.any { it.episodeId == item.episodeId }) continue
             val later = current.indexOfFirst { it.showId == item.showId && rank(it.episodeId) > rank(item.episodeId) }
             current = if (later < 0) {
-                insert(current, item, rule, nowPlayingShow).queue
+                insert(current, item, rules, now).queue
             } else {
-                current.toMutableList().apply { add(later, item) }
+                current.toMutableList().apply { add(later, item.copy(turn = current[later].turn)) }
             }
             any = true
         }
         return Result(current, any)
     }
 
+    /** Gives a show's episodes new turns by its priority, in their order. The other shows' episodes keep their places. */
+    fun retake(queue: List<QueueItem>, showId: Long, rules: (Long) -> ShowRule, now: Long? = null): List<QueueItem> {
+        val (own, others) = queue.partition { it.showId == showId }
+        return insertAll(others, own, rules, now).queue
+    }
+
+    /** Puts [item] at [at] with the turn of its new neighbour, so that the queue stays in turn order. */
+    fun place(queue: List<QueueItem>, item: QueueItem, at: Int): List<QueueItem> {
+        val rest = queue.filterNot { it.episodeId == item.episodeId }
+        val index = at.coerceIn(0, rest.size)
+        val turn = (rest.getOrNull(index) ?: rest.getOrNull(index - 1))?.turn ?: 0
+        return rest.toMutableList().apply { add(index, item.copy(turn = turn)) }
+    }
+
     /**
-     * Puts the queue in fair order again: the shows' first episodes, then their second, and so on. Each show keeps
-     * its own order. In each round, NEXT shows come first, then EARLY, then the others, each in the order they had.
+     * Puts the queue in fair order again: each episode goes in again by its show's priority, in the order that it has.
+     * So each show keeps its own order.
      */
-    fun tidy(queue: List<QueueItem>, rules: (Long) -> ShowRule, nowPlayingShow: Long? = null): List<QueueItem> {
-        val byShow = LinkedHashMap<Long, ArrayDeque<QueueItem>>()
-        for (item in queue) byShow.getOrPut(item.showId) { ArrayDeque() }.addLast(item)
-        val showOrder = byShow.keys.sortedWith(compareBy({ rank(rules(it).mode) }, { show -> queue.indexOfFirst { it.showId == show } }))
-        val out = mutableListOf<QueueItem>()
-        while (byShow.values.any { it.isNotEmpty() }) {
-            val round = showOrder.mapNotNull { byShow.getValue(it).removeFirstOrNull() }.toMutableList()
-            val previous = out.lastOrNull()?.showId ?: nowPlayingShow
-            if (round.size > 1 && round.first().showId == previous) round.add(1, round.removeAt(0))
-            out += round
-        }
-        return out
-    }
-
-    private fun rank(mode: QueueMode) = when (mode) {
-        QueueMode.NEXT -> 0
-        QueueMode.EARLY -> 1
-        else -> 2
-    }
-
-    private fun roundsOf(queue: List<QueueItem>): IntArray {
-        val seen = HashMap<Long, Int>()
-        return IntArray(queue.size) { i ->
-            val show = queue[i].showId
-            val round = seen[show] ?: 0
-            seen[show] = round + 1
-            round
-        }
-    }
-
-    /** The place just after the last episode of [round] or an earlier round. */
-    private fun endOfRound(rounds: IntArray, round: Int): Int {
-        for (i in rounds.indices.reversed()) if (rounds[i] <= round) return i + 1
-        return 0
-    }
-
-    /** Moves the place later, as far as [upper], while it would put the show next to itself. */
-    private fun apart(queue: List<QueueItem>, wanted: Int, upper: Int, showId: Long, nowPlayingShow: Long?): Int {
-        fun before(p: Int) = if (p == 0) nowPlayingShow else queue[p - 1].showId
-        fun after(p: Int) = queue.getOrNull(p)?.showId
-        var p = wanted
-        while (p < upper && (before(p) == showId || after(p) == showId)) p++
-        return if (before(p) == showId || after(p) == showId) wanted else p
-    }
+    fun tidy(queue: List<QueueItem>, rules: (Long) -> ShowRule, now: Long? = null): List<QueueItem> =
+        insertAll(emptyList(), queue, rules, now).queue
 }

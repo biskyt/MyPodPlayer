@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.1.0 (not released)
+- Each podcast has a priority from 1 to 5: higher priorities play more often.
+- "Always next" keeps a podcast's new episodes at the top of Up next.
+- No episode waits for ever behind new episodes.
 - "Mark this and older as played" lets you start a podcast part-way through.
 - A podcast's page can mark all its episodes as played or not played.
 - A headset's next and previous buttons skip forward and back.
