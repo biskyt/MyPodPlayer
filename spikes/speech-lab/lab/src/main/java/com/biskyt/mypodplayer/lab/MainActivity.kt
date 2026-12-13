@@ -30,7 +30,7 @@ class MainActivity : Activity() {
         text = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(24, 24, 24, 24) }
         scroll = ScrollView(this).apply { addView(text) }
         val run = Button(this).apply { this.text = "Run all tests" }
-        val adverts = Button(this).apply { this.text = "Advert test: 13 whole episodes on 6 hosts (over an hour)" }
+        val adverts = Button(this).apply { this.text = "Advert test 2: 10 new episodes, two speech models (about 3 hours)" }
         share = Button(this).apply { this.text = "Share the report" }
         buttons = listOf(run, adverts)
         run.setOnClickListener { begin(LabService.ALL) }
@@ -59,7 +59,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        text.text = synchronized(LabService.log) { LabService.log.toString() }.ifEmpty {
+        text.text = synchronized(LabService.log) { LabService.log.lines().filter(::shown).joinToString("\n") }.ifEmpty {
             "The tests go on with the screen off or with another app open. A notification shows while one runs.\n" +
                 "Stay on Wi-Fi. The advert test downloads about 2.5 GB.\n"
         }
@@ -72,7 +72,11 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
+    /** The raw data lines go only to the report: thousands of them would slow the screen. */
+    private fun shown(line: String) = !RAW.containsMatchIn(line)
+
     private fun append(line: String) {
+        if (!shown(line)) return
         text.append(line + "\n")
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
@@ -108,3 +112,5 @@ class MainActivity : Activity() {
         share.isEnabled = false
     }
 }
+
+private val RAW = Regex("^(B |T |Marks |Loud |Reference )")

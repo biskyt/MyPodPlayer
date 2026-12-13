@@ -14,7 +14,7 @@ import org.tensorflow.lite.Interpreter
  * outros often have music under them, and the talk of a show has none.
  */
 class Yamnet(private val model: File) {
-    class Result(val parts: List<Segment>, val timeline: String)
+    class Result(val parts: List<Segment>, val timeline: String, val marks: String)
 
     fun run(pcm: FloatArray): Result {
         val labels = runCatching { ZipFile(model).use { z -> z.getInputStream(z.entries().nextElement()).bufferedReader().readLines() } }.getOrDefault(emptyList())
@@ -40,7 +40,7 @@ class Yamnet(private val model: File) {
                 at += WINDOW
             }
         }
-        return Result(parts(musicOn), marks.chunked(LINE).mapIndexed { i, l -> "%2d:00 %s".format(i, l) }.joinToString("\n"))
+        return Result(parts(musicOn), marks.chunked(LINE).mapIndexed { i, l -> "%2d:00 %s".format(i, l) }.joinToString("\n"), marks.toString())
     }
 
     private fun parts(on: List<Boolean>): List<Segment> {

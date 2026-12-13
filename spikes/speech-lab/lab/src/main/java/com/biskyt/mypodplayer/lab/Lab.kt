@@ -198,21 +198,18 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
     fun runAdverts(): File {
         line("Advert test, ${LocalDateTime.now()}")
         line("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
-        line("Rule: an advert when MiniLM's score is ${TextAdverts.AD_MARGIN} or more, or ${TextAdverts.AD_MARGIN_WITH_MUSIC} or more with ${TextAdverts.MUSIC_MS / 1000} s of music.")
-        line("A part counts as a reference advert when ${AdvertTest.TRUTH_S} s or more of it is in one.")
+        line("Raw data for each episode: Reference (ms), Marks (YAMNet, 1 s each), Loud (dB, 1 s each), B and T lines (Whisper-Base and -Tiny: start ms, end ms, text).")
         try {
-            if (!downloads.ready(Model.QUALCOMM_BASE)) downloads.fetch(Model.QUALCOMM_BASE)
-            textModel().use { text ->
-                AdvertTest(context, downloads, measure, ::line, summary) { prepare(Setup.APP_PATH) }
-                    .run(downloads.dir(Model.QUALCOMM_BASE), yamnetModel(), text)
-            }
+            for (m in listOf(Model.QUALCOMM_BASE, Model.QUALCOMM_TINY)) if (!downloads.ready(m)) downloads.fetch(m)
+            AdvertTest(context, downloads, measure, ::line, summary) { prepare(Setup.APP_PATH) }
+                .run(downloads.dir(Model.QUALCOMM_BASE), downloads.dir(Model.QUALCOMM_TINY), yamnetModel())
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             line("The run stopped: ${e.javaClass.simpleName}: ${e.message}")
         }
         line("")
         line("== Summary")
         summary.forEach(::line)
-        return File(context.filesDir, "reports/advert-test.txt").apply {
+        return File(context.filesDir, "reports/advert-test-2.txt").apply {
             parentFile?.mkdirs()
             writeText(report.toString())
         }
