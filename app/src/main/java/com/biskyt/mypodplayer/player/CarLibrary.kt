@@ -5,6 +5,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.data.EpisodeEntity
+import com.biskyt.mypodplayer.data.SQL_CHUNK
 import com.biskyt.mypodplayer.data.ShowEntity
 
 /**
@@ -37,8 +38,8 @@ class CarLibrary(private val container: AppContainer) {
      */
     private suspend fun episodes(ids: List<Long>): List<MediaItem> {
         val db = container.db
-        val episodes = ids.chunked(CHUNK).flatMap { db.episodes().getAll(it) }.associateBy { it.id }
-        val shows = episodes.values.map { it.showId }.distinct().chunked(CHUNK).flatMap { db.shows().getAll(it) }.associateBy { it.id }
+        val episodes = ids.chunked(SQL_CHUNK).flatMap { db.episodes().getAll(it) }.associateBy { it.id }
+        val shows = episodes.values.map { it.showId }.distinct().chunked(SQL_CHUNK).flatMap { db.shows().getAll(it) }.associateBy { it.id }
         return ids.mapNotNull { episodes[it] }.map { episode(it, shows[it.showId]) }
     }
 
@@ -110,9 +111,6 @@ class CarLibrary(private val container: AppContainer) {
         const val PODCASTS = "podcasts"
         const val SHOW = "show:"
         const val RECENT = "recent"
-
-        /** Below SQLite's limit of 999 values in one query before Android 11. */
-        private const val CHUNK = 900
 
         /** A podcast's list in the car: its newest unplayed episodes. */
         private const val MOST = 50

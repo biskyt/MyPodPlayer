@@ -354,6 +354,23 @@ private fun rememberEpisodeActions(
                         scope.launch { container.markPlayed(row.id, !row.played) }
                     }
                 )
+                // To start a podcast part-way through (the owner, 2026-12-13): the older episodes are not downloaded or
+                // queued. The episode that plays now stays in Up next with its file until it ends, also when it is this one.
+                add(
+                    EpisodeAction("Mark this and older as played") {
+                        scope.launch {
+                            val marked = container.markShowPlayed(row.showId, true, row.publishedAt, connection.playingId.value)
+                            val text = if (marked ==
+                                0
+                            ) {
+                                "These episodes are already played"
+                            } else {
+                                "Marked ${count(marked, "episode")} as played"
+                            }
+                            message(text)
+                        }
+                    }
+                )
                 if (row.analysis == AnalysisState.DONE || row.analysis == AnalysisState.FAILED) {
                     add(EpisodeAction("About the last scan", EpisodeAction.Role.SCAN_INFO) { currentAbout(row) })
                 }

@@ -148,6 +148,9 @@ data class EpisodeBrief(
     fun forCatchUp() = CatchUpEpisode(id, publishedAt, played)
 }
 
+/** The most values in one SQL statement: below SQLite's limit of 999 before Android 11. */
+const val SQL_CHUNK = 900
+
 /** An episode with its show's title and art, for lists. */
 data class EpisodeRow(
     val id: Long,
@@ -291,6 +294,9 @@ interface EpisodeDao {
 
     @Query("UPDATE episode SET played = :played, positionMs = 0, playedAt = :at WHERE id = :id")
     suspend fun setPlayed(id: Long, played: Boolean, at: Long)
+
+    @Query("UPDATE episode SET played = :played, positionMs = 0, playedAt = :at WHERE id IN (:ids)")
+    suspend fun setPlayedAll(ids: List<Long>, played: Boolean, at: Long)
 
     @Query("UPDATE episode SET download = :state, downloadedBytes = :bytes, filePath = :path WHERE id = :id")
     suspend fun setDownload(id: Long, state: DownloadState, bytes: Long, path: String?)

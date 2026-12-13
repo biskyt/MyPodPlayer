@@ -155,7 +155,11 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
     /** Adds an episode by its show's rule, as if the feed had just brought it. The user chose it, so its order does not matter. */
     suspend fun addByRule(episode: EpisodeEntity) = insert(listOf(QueueItem(episode.id, episode.showId)))
 
-    suspend fun remove(episodeId: Long) = edit { q -> q.filterNot { it.episodeId == episodeId } }
+    suspend fun remove(episodeId: Long) = removeAll(listOf(episodeId))
+
+    suspend fun removeAll(episodeIds: Collection<Long>) = episodeIds.toSet().let { ids ->
+        edit { q -> q.filterNot { it.episodeId in ids } }
+    }
 
     suspend fun removeShow(showId: Long) = edit { q -> q.filterNot { it.showId == showId } }
 
@@ -193,7 +197,10 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
     suspend fun replaceAll(episodeIds: List<Long>) = lock.withLock { db.queue().replace(episodeIds.distinct()) }
 
     private suspend fun edit(change: (List<QueueItem>) -> List<QueueItem>) = lock.withLock {
-        db.queue().replace(change(db.queue().items()).map { it.episodeId })
+        val items = db.queue().items()
+        val changed = change(items)
+        // No write when nothing changed: each write makes the lists read the queue again.
+        if (changed != items) db.queue().replace(changed.map { it.episodeId })
     }
 }
 

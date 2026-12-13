@@ -21,6 +21,7 @@ import com.biskyt.mypodplayer.data.IN_QUEUE
 import com.biskyt.mypodplayer.data.PodDatabase
 import com.biskyt.mypodplayer.data.QueueRepository
 import com.biskyt.mypodplayer.data.RETRY_FAILED_MS
+import com.biskyt.mypodplayer.data.SQL_CHUNK
 import com.biskyt.mypodplayer.data.Settings
 import com.biskyt.mypodplayer.data.SettingsRepository
 import com.biskyt.mypodplayer.data.ShowEntity
@@ -292,16 +293,52 @@ class AppContainer(
         if (downloads.isNotEmpty()) jobs.download(downloads.map { it.id }, s.wifiOnly)
     }
 
-    /** Marks an episode as played: it leaves the queue, and its download goes if the settings say so. */
+    /** Marks an episode as played or not played. */
     suspend fun markPlayed(episodeId: Long, played: Boolean = true) {
-        db.episodes().setPlayed(episodeId, played, System.currentTimeMillis())
-        if (!played) return
-        queue.remove(episodeId)
-        if (settings.current().deletePlayed) deleteDownload(episodeId)
-        val show = db.episodes().get(episodeId)?.let { db.shows().get(it.showId) } ?: return
-        // A show that plays oldest first now gets its next episode, and a show that downloads its next download.
-        queue.catchUp(listOf(show))
-        topUpDownloads(setOf(show.id))
+        markPlayed(listOf(episodeId), played)
+    }
+
+    /**
+     * Marks a show's episodes published at [upTo] or before (all of them by default) as played or not played, to start
+     * a podcast part-way through or to start it again. [except] stays as it is: the episode that plays now. Gives the
+     * number marked.
+     */
+    suspend fun markShowPlayed(showId: Long, played: Boolean, upTo: Long = Long.MAX_VALUE, except: Long? = null): Int {
+        val ids = db.episodes().briefs(listOf(showId))
+            .filter { it.played != played && it.publishedAt <= upTo && it.id != except }
+            .map { it.id }
+        markPlayed(ids, played)
+        return ids.size
+    }
+
+    /**
+     * Marks episodes as played or not played. Played episodes leave the queue, and their downloads go if the settings
+     * say so, so the app does not download or queue them again. Then each show's queue and downloads are topped up: a
+     * show that plays oldest first gets its next episode, and a show that downloads its next download.
+     */
+    private suspend fun markPlayed(ids: List<Long>, played: Boolean) {
+        if (ids.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val episodes = db.withTransaction {
+            ids.chunked(SQL_CHUNK).flatMap {
+                db.episodes().setPlayedAll(it, played, now)
+                db.episodes().getAll(it)
+            }
+        }
+        val showIds = episodes.map { it.showId }.distinct()
+        if (played) {
+            queue.removeAll(ids)
+            // A download that the user deleted stays REMOVED. Any other gets its files deleted, also a failed one's part.
+            if (settings.current().deletePlayed) {
+                episodes.filter { it.download != DownloadState.REMOVED }.forEach { deleteDownload(it.id) }
+            }
+        } else {
+            // Downloads kept after their play go back into Up next: every download is in the queue.
+            queue.addDownloads(showIds)
+        }
+        val shows = showIds.mapNotNull { db.shows().get(it) }
+        queue.catchUp(shows)
+        topUpDownloads(shows.map { it.id }.toSet())
     }
 
     /**

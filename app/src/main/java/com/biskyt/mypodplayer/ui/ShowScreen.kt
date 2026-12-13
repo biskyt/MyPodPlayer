@@ -3,6 +3,7 @@ package com.biskyt.mypodplayer.ui
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,8 +17,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -65,6 +69,9 @@ fun ShowScreen(
     var settings by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    // The mark to confirm: all played (true) or all not played (false).
+    var confirmMark by remember { mutableStateOf<Boolean?>(null) }
     val scope = rememberCoroutineScope()
     val s = show ?: return
     // The company that hosts the podcast's files, from its newest audio's address and its feed's (`PodcastHost`).
@@ -76,7 +83,24 @@ fun ShowScreen(
             colors = clearBarColors(),
             title = { Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-            actions = { IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Tune, "Podcast Settings") } },
+            actions = {
+                IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Tune, "Podcast Settings") }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        listOf(true, false).forEach { played ->
+                            DropdownMenuItem(
+                                text = { Text(if (played) "Mark all as played" else "Mark all as not played") },
+                                enabled = episodes.any { it.played != played && it.id != playingId },
+                                onClick = {
+                                    menu = false
+                                    confirmMark = played
+                                },
+                            )
+                        }
+                    }
+                }
+            },
         )
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
@@ -145,6 +169,30 @@ fun ShowScreen(
         }
     }
     if (settings) ShowSettingsSheet(container, s, host) { settings = false }
+    confirmMark?.let { played ->
+        val marked = episodes.count { it.played != played && it.id != playingId }
+        AlertDialog(
+            onDismissRequest = { confirmMark = null },
+            title = { Text(if (played) "Mark all as played?" else "Mark all as not played?") },
+            text = {
+                Text(
+                    if (played) {
+                        "The app marks ${count(marked, "episode")} as played. It takes them out of Up next and does " +
+                            "not download them."
+                    } else {
+                        "The app marks ${count(marked, "episode")} as not played. Each one starts again from the start."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmMark = null
+                    scope.launch { container.markShowPlayed(showId, played, except = playingId) }
+                }) { Text("Mark") }
+            },
+            dismissButton = { TextButton(onClick = { confirmMark = null }) { Text("Cancel") } },
+        )
+    }
     if (confirmRemove) {
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
