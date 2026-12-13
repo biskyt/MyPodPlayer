@@ -45,7 +45,6 @@ class LabService : Service() {
         val wifi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "lab:test").apply { acquire() }
         synchronized(log) { log.clear() }
-        report = null
         Thread {
             var lastNote = 0L
             val lab = Lab(applicationContext) { line ->
@@ -63,7 +62,7 @@ class LabService : Service() {
             wake.release()
             wifi.release()
             stopForeground(STOP_FOREGROUND_DETACH)
-            manager.notify(NOTE, note(if (saved != null) "Finished: saved to $saved" else "Stopped", false))
+            manager.notify(NOTE, note(if (saved != null) "Finished: saved to $saved" else "Stopped: the results so far are in ${report ?: "Download/Speech lab"}", false))
             listener?.invoke("")
             stopSelf()
         }.start()
@@ -78,11 +77,11 @@ class LabService : Service() {
         private const val LIMIT_MS = 4 * 60 * 60_000L
 
         @Volatile var running = false
-            private set
+            
 
         /** Where the last report was saved in the Download folder. */
         @Volatile var report: String? = null
-            private set
+            
 
         /** Each line, for the screen while it is open. Called on the test's thread. */
         @Volatile var listener: ((String) -> Unit)? = null

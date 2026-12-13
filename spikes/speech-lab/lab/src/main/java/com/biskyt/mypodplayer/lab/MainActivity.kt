@@ -1,7 +1,12 @@
 package com.biskyt.mypodplayer.lab
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -49,7 +54,7 @@ class MainActivity : Activity() {
         text.text = synchronized(LabService.log) { LabService.log.lines().filter(::shown).joinToString("\n") }.ifEmpty {
             "The tests: the second-download test (10 episodes, 7 copies each), then advert test 2 (10 episodes).\n" +
                 "They go on with the screen off or with another app open. A notification shows while they run.\n" +
-                "Stay on Wi-Fi: they download about 5 GB. At the end, the report is saved to Download/Speech lab.\n"
+                "Stay on Wi-Fi: they download about 5 GB. The report is written to Download/Speech lab as the run goes.\n"
         }
         LabService.listener = { line -> runOnUiThread { if (line.isEmpty()) refresh() else append(line) } }
         refresh()
@@ -71,11 +76,18 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         start.isEnabled = !LabService.running
-        LabService.report?.takeIf { !LabService.running }?.let { append("\nSaved: $it") }
+        LabService.report?.let { append(if (LabService.running) "The report is written to $it as the run goes." else "\nSaved: $it") }
     }
 
-    /** Asks for the notification permission first (Android 13 and later). */
+    /**
+     * Asks for the notification permission first (Android 13 and later), and for unrestricted battery use, so that
+     * Samsung does not stop a long run.
+     */
+    @SuppressLint("BatteryLife")
     private fun begin() {
+        if (!getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }
         val needed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         if (needed) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1) else go()

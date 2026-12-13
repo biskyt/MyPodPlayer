@@ -7,6 +7,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.system.Os
 import java.io.File
+import java.io.OutputStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
@@ -24,15 +25,22 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
     private val http = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()
     private val downloads = Downloads(File(context.filesDir, "models"), http, ::line)
 
+    /** The report in the Download folder, written line by line: a run that Android stops keeps its results so far. */
+    private var out: OutputStream? = null
+
     private fun line(text: String) {
         report.append(text).append('\n')
+        runCatching { out?.apply { write("$text\n".toByteArray()) }?.flush() }
         log(text)
     }
 
     /** Runs both tests, and gives the name of the report in the Download folder. */
     fun run(): String {
         val started = LocalDateTime.now()
+        val saved = open("speech-lab-${started.format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))}.txt")
+        LabService.report = saved
         line("Speech lab, $started")
+        line("The report: $saved, written as the run goes.")
         line("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
         removeOldFiles()
         val downloadSummary = mutableListOf<String>()
@@ -50,7 +58,11 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
         line("")
         line("== Summary: advert test 2")
         advertSummary.forEach(::line)
-        return save("speech-lab-${started.format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmm"))}.txt")
+        line("")
+        line("The run ended.")
+        runCatching { out?.close() }
+        out = null
+        return saved
     }
 
     private fun step(name: String, block: () -> Unit) {
@@ -63,10 +75,8 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
         }
     }
 
-    /** Saves the report to Download/Speech lab (Android 10 and later), else to the app's own folder on the storage. */
-    private fun save(name: String): String {
-        val bytes = report.toString().toByteArray()
-        File(context.filesDir, "reports/latest.txt").apply { parentFile?.mkdirs() }.writeBytes(bytes)
+    /** Makes the report in Download/Speech lab (Android 10 and later), else in the app's own folder on the storage. */
+    private fun open(name: String): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
@@ -74,10 +84,11 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
                 put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER")
             }
             val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("No Download folder")
-            context.contentResolver.openOutputStream(uri)!!.use { it.write(bytes) }
+            out = context.contentResolver.openOutputStream(uri, "wa")
             return "Download/$FOLDER/$name"
         }
-        val file = File(context.getExternalFilesDir(null), name).apply { writeBytes(bytes) }
+        val file = File(context.getExternalFilesDir(null), name)
+        out = file.outputStream()
         return file.path
     }
 
