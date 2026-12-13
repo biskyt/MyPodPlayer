@@ -67,6 +67,13 @@ fun OkHttpClient.get(url: String, agent: String? = null, range: String? = null):
  */
 fun OkHttpClient.newConnections(): OkHttpClient = newBuilder().connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS)).build()
 
+/**
+ * The whole file's size: from Content-Range for a part, or from Content-Length for the whole file (200). Null when the
+ * host does not say.
+ */
+fun Response.fileSize(): Long? =
+    header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: header("Content-Length")?.toLongOrNull()?.takeIf { code == 200 }
+
 /** The body of a reply as text. */
 fun OkHttpClient.text(url: String): String = get(url).use { it.body?.string() ?: throw HttpException(it.code, "Empty reply") }
 
@@ -80,15 +87,3 @@ fun OkHttpClient.getAudio(url: String, askWithoutAds: Boolean, range: String? = 
     if (!askWithoutAds || e.code !in 400..499) throw e
     get(url, agent = Http.userAgent, range = range)
 }
-
-/**
- * The whole file's size, from a request for its first byte: Content-Range, or Content-Length from a host that sends
- * the whole file (it is not read). 0 when the host does not say, or refuses the request.
- */
-fun OkHttpClient.fileSize(url: String, agent: String): Long = runCatching {
-    get(url, agent = agent, range = "bytes=0-0").use { r ->
-        r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
-            ?: r.header("Content-Length")?.toLongOrNull()?.takeIf { r.code == 200 }
-            ?: 0L
-    }
-}.getOrDefault(0L)

@@ -117,15 +117,30 @@ class ResamplerTest {
 }
 
 class AdInsertionCheckTest {
+    private val start = LongArray(2_000) { it.toLong() }
+
+    private fun copy(size: Long?, frames: LongArray = start) = AdInsertionCheck.Copy(size, frames)
+
+    private fun other(at: Int) = start.copyOf().also { it[at] = -1 }
+
     @Test
     fun verdicts() {
-        // The owner's Acast podcast, 2026-12-12: asked for no ads, it gave the same smaller file each time.
-        assertEquals(AdInsertionCheck.Verdict.ASKING_WORKS, AdInsertionCheck.verdict(listOf(68_548_547, 68_548_547, 68_548_547)))
-        assertEquals(AdInsertionCheck.Verdict.INSERTED, AdInsertionCheck.verdict(listOf(41_112_131, 41_112_653, 41_201_469)))
-        // A failed request (0) does not count.
-        assertEquals(AdInsertionCheck.Verdict.INSERTED, AdInsertionCheck.verdict(listOf(5, 0, 6)))
-        assertEquals(AdInsertionCheck.Verdict.ASKING_WORKS, AdInsertionCheck.verdict(listOf(9, 0, 9)))
-        assertEquals(AdInsertionCheck.Verdict.UNKNOWN, AdInsertionCheck.verdict(listOf(0, 9, 0)))
+        // Acast, 2026-12-13: asked for no ads, the same file each time.
+        val acast = copy(68_548_547)
+        assertEquals(AdInsertionCheck.Verdict.ASKING_WORKS, AdInsertionCheck.verdict(listOf(acast, acast, acast)))
+        // Megaphone: the same size, other ads of the same length in the start.
+        assertEquals(AdInsertionCheck.Verdict.INSERTED, AdInsertionCheck.verdict(listOf(copy(9), copy(9, other(500)), copy(9))))
+        // Other sizes: ads anywhere in the file, also with the same start.
+        assertEquals(AdInsertionCheck.Verdict.INSERTED, AdInsertionCheck.verdict(listOf(copy(9), copy(8))))
+        // A last frame cut off at the end of a part does not count.
+        assertEquals(AdInsertionCheck.Verdict.ASKING_WORKS, AdInsertionCheck.verdict(listOf(copy(9), copy(9, other(1_999)))))
+        // A copy with no size counts by its audio. A copy that failed does not count.
+        assertEquals(AdInsertionCheck.Verdict.ASKING_WORKS, AdInsertionCheck.verdict(listOf(copy(null), null, copy(null))))
+        assertEquals(AdInsertionCheck.Verdict.UNKNOWN, AdInsertionCheck.verdict(listOf(null, acast, null)))
+        // Not MP3: the sizes can tell other ads, but the same sizes cannot tell that asking works.
+        val none = LongArray(0)
+        assertEquals(AdInsertionCheck.Verdict.INSERTED, AdInsertionCheck.verdict(listOf(copy(9, none), copy(8, none))))
+        assertEquals(AdInsertionCheck.Verdict.UNKNOWN, AdInsertionCheck.verdict(listOf(copy(9, none), copy(9, none))))
     }
 }
 

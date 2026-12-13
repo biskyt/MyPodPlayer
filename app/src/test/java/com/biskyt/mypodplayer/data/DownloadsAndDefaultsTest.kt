@@ -86,7 +86,7 @@ class DownloadsAndDefaultsTest {
     fun newShowsStartWithTheDefaultsAndTheyCanGoToEveryShow() = runBlocking {
         val first = container.feeds.subscribe(server.url("/feed").toString())
         assertEquals(PlayOrder.NEWEST_FIRST, container.db.shows().get(first)!!.playOrder)
-        assertEquals(com.biskyt.mypodplayer.core.ads.AdSettings.Insertion.DETECT, container.db.shows().get(first)!!.ads.insertion)
+        assertEquals(com.biskyt.mypodplayer.core.ads.AdSettings.Insertion.ASK, container.db.shows().get(first)!!.ads.insertion)
 
         container.settings.update { it.copy(showDefaults = it.showDefaults.copy(playOrder = PlayOrder.OLDEST_FIRST, keepDownloads = 5)) }
         container.applyDefaultsToAll()

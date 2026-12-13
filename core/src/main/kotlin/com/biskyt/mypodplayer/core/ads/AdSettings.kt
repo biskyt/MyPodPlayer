@@ -20,13 +20,10 @@ import kotlinx.serialization.json.jsonPrimitive
 @KeepGeneratedSerializer
 @Serializable(with = SavedAdSettings::class)
 data class AdSettings(
-    /**
-     * What the app does about adverts that the host puts into the file. Always saved, also at its default: a saved
-     * value with no choice is from an older build ([SavedAdSettings]).
-     */
+    /** What the app does about adverts that the host puts into the file. Ask by default (the owner, 2026-12-13). */
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault
-    val insertion: Insertion = Insertion.DETECT,
+    val insertion: Insertion = Insertion.ASK,
     /**
      * Scan this podcast's downloads for sponsor messages, intros and outros: the chapters, the transcript and the
      * show's own clips. On by default (the owner, 2026-12-12).
@@ -90,24 +87,32 @@ data class AdSettings(
  * - Before build 12, each show had its own skip switches. A show whose adverts the user chose to hear ("skipAds" off)
  *   keeps them: its scan and its ad insertion go off.
  * - Before build 17, two switches, both on by default: "Request without ad insertion" (`withoutInsertedAds`) and
- *   "Compare two downloads" (`compare`). They become one choice. A show with its scan off played its adverts: its
- *   ad insertion goes off too, so that it still does.
+ *   "Compare two downloads" (`compare`). They become one choice: Ask, unless the request was off. Ask skips nothing,
+ *   so a show whose adverts played still plays them.
+ * - Builds 17 and 18 saved the choice with Detect as the default, and Off for a show with its scan off. The owner
+ *   wants Ask (2026-12-13): a value with a choice but no format ("v") becomes Ask, once.
+ * Each value saved now has the format's number ("v", [FORMAT]), so the next read knows it is not from an older build.
  */
 @OptIn(ExperimentalSerializationApi::class)
 object SavedAdSettings : JsonTransformingSerializer<AdSettings>(AdSettings.generatedSerializer()) {
+    /** 2: build 19, with Ask as the default. */
+    const val FORMAT = 2
+
+    override fun transformSerialize(element: JsonElement): JsonElement =
+        if (element is JsonObject) JsonObject(element + ("v" to JsonPrimitive(FORMAT))) else element
+
     override fun transformDeserialize(element: JsonElement): JsonElement {
-        if (element !is JsonObject || "insertion" in element) return element
+        if (element !is JsonObject || "v" in element) return element
         fun off(key: String) = element[key]?.jsonPrimitive?.booleanOrNull == false
         val played = off("skipAds") || off("find")
         val insertion = when {
-            played -> AdSettings.Insertion.OFF
-            !off("compare") -> AdSettings.Insertion.DETECT
-            !off("withoutInsertedAds") -> AdSettings.Insertion.ASK
+            "insertion" in element || !off("withoutInsertedAds") -> AdSettings.Insertion.ASK
+            !off("compare") && !played -> AdSettings.Insertion.DETECT
             else -> AdSettings.Insertion.OFF
         }
         return JsonObject(
             element + mapOf("insertion" to JsonPrimitive(insertion.name)) +
-                if (played) mapOf("find" to JsonPrimitive(false)) else emptyMap()
+                if (played) mapOf("find" to JsonPrimitive(false)) else emptyMap(),
         )
     }
 }

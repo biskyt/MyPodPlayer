@@ -2,7 +2,8 @@
 
 ## 0.1.0 (not released)
 - Prevent ad insertion is one choice: ask the provider, detect and remove, or off.
-- Test ad insertion asks three times for no ads, then suggests Ask or Detect.
+- Test ad insertion compares three copies asked without ads, then suggests Ask or Detect.
+- Asking the provider not to insert ads is the default for every podcast.
 - Detecting inserted adverts no longer needs a transcript.
 - Settings › Skip log records each skip and each move in an episode, with the words near it.
 - Share sends the skip log and the scan log as one file.

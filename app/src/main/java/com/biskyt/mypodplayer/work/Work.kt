@@ -28,6 +28,7 @@ import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.HttpException
 import com.biskyt.mypodplayer.data.SpeechModel
+import com.biskyt.mypodplayer.data.fileSize
 import com.biskyt.mypodplayer.data.get
 import com.biskyt.mypodplayer.data.getAudio
 import java.io.File
@@ -260,7 +261,7 @@ private suspend fun resume(part: File, fetch: suspend (range: String?) -> okhttp
         } catch (_: HttpException) {
             null
         }
-        val size = response?.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+        val size = response?.fileSize()
         if (response?.code == PARTIAL && size == known) return Resumed(response, appends = true, size = known)
         response?.close()
     }
