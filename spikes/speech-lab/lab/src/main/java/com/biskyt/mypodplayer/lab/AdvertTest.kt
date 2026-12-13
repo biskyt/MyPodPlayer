@@ -86,10 +86,12 @@ class AdvertTest(
         val b = File(context.cacheDir, "episode-b.mp3")
         try {
             downloads.download(url, a)
-            downloads.download(url, b, agent = OTHER_APP)
+            // Each second copy on a new connection: on the same one, Acast and Megaphone gave the same copy again.
+            downloads.download(url, b, agent = OTHER_APP, newConnection = true)
             var truth = reference(a, b)
             if (truth == null) {
-                downloads.download(url, b, agent = "okhttp/4.12.0")
+                Thread.sleep(RETRY_WAIT_MS)
+                downloads.download(url, b, agent = "okhttp/4.12.0", newConnection = true)
                 truth = reference(a, b)
             }
             if (truth == null) line("No reference: the downloads are the same.")
@@ -183,6 +185,7 @@ class AdvertTest(
         const val MIN_BYTES = 15L shl 20
         const val PIECE_MS = 10 * 60_000L
         const val REASON = 120
+        const val RETRY_WAIT_MS = 60_000L
         const val OTHER_APP = "AntennaPod/3.6.0"
         val ITEM = Regex("<item[ >](.*?)</item>", RegexOption.DOT_MATCHES_ALL)
         val TITLE = Regex("<title>(?:<!\\[CDATA\\[)?(.*?)(?:\\]\\]>)?</title>", RegexOption.DOT_MATCHES_ALL)

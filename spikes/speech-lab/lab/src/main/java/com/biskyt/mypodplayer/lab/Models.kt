@@ -77,7 +77,9 @@ class Downloads(private val root: File, private val http: OkHttpClient, private 
     }
 
     /** Downloads [url] to [file], or its first [bytes] when given, with the user agent [agent]. */
-    fun download(url: String, file: File, agent: String = "SpeechLab/0.1 (MyPodPlayer test app)", bytes: Long? = null) {
+    fun download(url: String, file: File, agent: String = "SpeechLab/0.1 (MyPodPlayer test app)", bytes: Long? = null, newConnection: Boolean = false) {
+        // A new connection pool: an advert server gave the same copy again on the same connection (2026-12-13).
+        val http = if (newConnection) http.newBuilder().connectionPool(okhttp3.ConnectionPool()).build() else http
         val request = Request.Builder().url(url).header("User-Agent", agent).apply { bytes?.let { header("Range", "bytes=0-${it - 1}") } }.build()
         http.newCall(request).execute().use { r ->
             check(r.isSuccessful) { "HTTP ${r.code} for $url" }
