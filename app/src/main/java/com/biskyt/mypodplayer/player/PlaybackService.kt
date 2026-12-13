@@ -28,6 +28,7 @@ import com.biskyt.mypodplayer.core.ads.Segments
 import com.biskyt.mypodplayer.core.ads.Skips
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeEntity
+import com.biskyt.mypodplayer.data.Settings
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -71,8 +72,8 @@ class PlaybackService : MediaSessionService() {
     /** The episode's show scans for adverts: with its scan off, nothing in it is skipped. */
     private var showScans = false
     private var skips = Skips()
-    private var backMs = 15_000L
-    private var forwardMs = 30_000L
+    private var backMs = Settings().skipBackSeconds * 1000L
+    private var forwardMs = Settings().skipForwardSeconds * 1000L
     private var bleep = true
 
     /** A segment that the user went back into after a skip: not skipped again in this play. */
@@ -218,7 +219,7 @@ class PlaybackService : MediaSessionService() {
             val segment = if (showScans) Segments.skipAt(episode.segments, position, skips.kinds) else null
             if (segment != null && allowed.add(segment)) {
                 exo.seekTo(segment.endMs)
-                if (bleep) SkipSound.play()
+                if (bleep) SkipSound.play(segment.kind)
                 PlaybackEvents.skips.tryEmit(Skipped(episode.id, segment, position))
             }
         }

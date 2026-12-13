@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.1.0 (not released)
+- "Sync enabled" replaces "Keep the next episodes downloaded", and podcasts with sync off are dimmed in Podcasts.
+- The skip tone beeps once for an intro or outro, twice for an advert, and three times for a sponsor message.
+- Skip back is 10 s by default.
 - Search for shows, see the top shows, or add a feed by its address.
 - New episodes go into the queue in turns, so that every show gets its go.
 - Each show can play next, go in at a set place, or wait its turn.

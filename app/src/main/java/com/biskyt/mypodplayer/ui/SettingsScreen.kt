@@ -130,9 +130,9 @@ fun SettingsScreen(container: AppContainer) {
             SwitchRow("Intros", s.skips.intros) { on -> update { it.copy(skips = it.skips.copy(intros = on)) } }
             SwitchRow("Outros", s.skips.outros) { on -> update { it.copy(skips = it.skips.copy(outros = on)) } }
             SwitchRow(
-                "Bleep when an advert is skipped",
+                "Play an audible tone when skipping",
                 s.skipBleep,
-                "A short, soft tone, so that you know that a part was skipped."
+                "One beep for an intro or outro, two for an advert, three for a sponsor message."
             ) { on ->
                 update { it.copy(skipBleep = on) }
             }

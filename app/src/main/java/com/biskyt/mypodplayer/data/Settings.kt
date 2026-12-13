@@ -26,7 +26,7 @@ data class Settings(
     /** Analyse downloads only while the phone charges. */
     val analyseWhileCharging: Boolean = true,
     val deletePlayed: Boolean = true,
-    val skipBackSeconds: Int = 15,
+    val skipBackSeconds: Int = 10,
     val skipForwardSeconds: Int = 30,
     val speed: Float = 1f,
     /** Make transcripts on the phone with Whisper, for podcasts with no transcript in their feed. */
@@ -60,7 +60,9 @@ class SettingsRepository(private val context: Context) {
         val wifi = booleanPreferencesKey("wifi_only")
         val charging = booleanPreferencesKey("analyse_while_charging")
         val deletePlayed = booleanPreferencesKey("delete_played")
-        val back = intPreferencesKey("skip_back")
+
+        // A new key for the new default (10 s, the owner, 2026-12-13): every save wrote the old default (15 s).
+        val back = intPreferencesKey("skip_back_s")
         val forward = intPreferencesKey("skip_forward")
         val speed = floatPreferencesKey("speed")
         val whisper = booleanPreferencesKey("whisper")

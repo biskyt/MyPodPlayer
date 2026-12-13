@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.SyncDisabled
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -30,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,15 +77,33 @@ fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> 
             modifier = Modifier.padding(padding),
         ) {
             items(list, key = { it.id }) { show ->
+                // A podcast with sync off is dimmed, with a mark, so that it is clear which podcasts sync.
+                val off = !show.autoDownload
                 Column(Modifier.clickable { onShow(show.id) }) {
                     Box {
-                        Surface(shape = MaterialTheme.shapes.medium, shadowElevation = 4.dp) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            shadowElevation = if (off) 0.dp else 4.dp,
+                            modifier = if (off) Modifier.alpha(DIMMED) else Modifier,
+                        ) {
                             Art(show.imageUrl, 160.dp, Modifier.fillMaxWidth().aspectRatio(1f), corner = 16.dp)
                         }
                         val badge = when (show.queueMode) {
                             QueueMode.NEXT -> "Next"
                             QueueMode.EARLY -> "#${show.queuePosition}"
                             QueueMode.ROTATION -> null
+                        }
+                        if (off) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp),
+                            ) {
+                                Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.SyncDisabled, null, Modifier.size(14.dp))
+                                    Text("Sync off", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 4.dp))
+                                }
+                            }
                         }
                         if (badge != null) {
                             Surface(
@@ -101,6 +122,7 @@ fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> 
                     Text(
                         show.title,
                         style = MaterialTheme.typography.labelLarge,
+                        color = if (off) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 6.dp),
@@ -113,3 +135,6 @@ fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> 
         }
     }
 }
+
+/** How strong a podcast with sync off shows in the grid. */
+private const val DIMMED = 0.38f

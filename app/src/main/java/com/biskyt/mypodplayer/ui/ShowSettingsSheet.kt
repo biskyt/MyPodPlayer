@@ -137,9 +137,9 @@ private fun ShowOptionsSheet(
 
             SectionTitle("Downloads and playback")
             SwitchRow(
-                "Keep the next episodes downloaded",
+                "Sync enabled",
                 show.autoDownload,
-                "Each download goes in the queue. Turn this off to download this podcast's episodes only when you choose."
+                "The app keeps this podcast's next episodes downloaded, in Up next. Off: it downloads an episode only when you choose."
             ) { on ->
                 save { it.copy(autoDownload = on) }
             }

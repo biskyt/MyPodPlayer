@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.data.EpisodeRow
+import com.biskyt.mypodplayer.data.Settings
 import com.biskyt.mypodplayer.player.PlayerConnection
 import com.biskyt.mypodplayer.ui.theme.segmentColour
 import kotlinx.coroutines.flow.flowOf
@@ -106,8 +107,9 @@ fun PlayerScreen(container: AppContainer, connection: PlayerConnection, onClose:
         }
         SegmentChips(e.segments, player.positionMs) { connection.seekTo(it) }
         Spacer(Modifier.height(12.dp))
-        val back = (settings?.skipBackSeconds ?: 15) * 1000L
-        val forward = (settings?.skipForwardSeconds ?: 30) * 1000L
+        val s = settings ?: Settings()
+        val back = s.skipBackSeconds * 1000L
+        val forward = s.skipForwardSeconds * 1000L
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             IconButton(onClick = { connection.skip(-back) }, modifier = Modifier.size(56.dp)) {
                 Icon(Icons.Rounded.Replay10, "Back ${back / 1000} seconds", Modifier.size(36.dp))
