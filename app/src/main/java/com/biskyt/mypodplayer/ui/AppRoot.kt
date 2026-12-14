@@ -91,6 +91,8 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
     val twoPanes = width >= TWO_PANES_DP
     val playingId by connection.playingId.collectAsState()
     val playerBeside = playerBeside(twoPanes, nav.tab, nav.showId, playingId)
+    // No mini player while the full player is open or beside the list (the open Fold held upright).
+    val showMini = !nav.playerOpen && !playerBeside
 
     val message: (String) -> Unit = { text -> scope.launch { snackbar.showSnackbar(text) } }
     // Nothing in Up next streams (the owner, 2026-12-14): the player refuses an episode there that still downloads.
@@ -123,7 +125,7 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
             bottomBar = {
                 if (!wide) {
                     Column {
-                        if (!nav.playerOpen) MiniPlayer(container, connection) { nav.playerOpen = true }
+                        if (showMini) MiniPlayer(container, connection) { nav.playerOpen = true }
                         TabBar(nav.tab, nav.showId == null, nav::select)
                     }
                 }
@@ -145,7 +147,7 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
                             TabContent(container, connection, nav, twoPanes, actions, episode)
                         }
                     }
-                    if (wide && !playerBeside && !nav.playerOpen) MiniPlayer(container, connection) { nav.playerOpen = true }
+                    if (wide && showMini) MiniPlayer(container, connection) { nav.playerOpen = true }
                 }
                 if (playerBeside) {
                     VerticalDivider()

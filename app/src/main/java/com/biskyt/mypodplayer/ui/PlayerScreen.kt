@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +56,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -157,7 +159,11 @@ fun PlayerScreen(container: AppContainer, connection: PlayerConnection, onClose:
             }
         }
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // The buttons go on a second line where the player is narrow (beside Up next), so that no label is cut.
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             SleepButton(sleepAt) { connection.sleepIn(it) }
             SmallAction(Icons.Rounded.Replay, "Start again") { connection.toStart() }
             SmallAction(Icons.AutoMirrored.Rounded.Notes, "Details") {
@@ -302,6 +308,9 @@ private fun SleepButton(sleepAt: Long?, onSleep: (Int?) -> Unit) {
     }
 }
 
+/** The mini player's test tag. */
+const val MINI_PLAYER = "mini-player"
+
 /** The small player over the tabs. Tap it to open the full player. */
 @Composable
 fun MiniPlayer(container: AppContainer, connection: PlayerConnection, onOpen: () -> Unit) {
@@ -311,7 +320,8 @@ fun MiniPlayer(container: AppContainer, connection: PlayerConnection, onOpen: ()
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = MaterialTheme.shapes.medium,
         shadowElevation = 6.dp,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clickable(onClick = onOpen),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clickable(onClick = onOpen)
+            .testTag(MINI_PLAYER),
     ) {
         Column {
             Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
