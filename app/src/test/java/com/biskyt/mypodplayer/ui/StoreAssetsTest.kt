@@ -371,7 +371,11 @@ class StoreAssetsTest {
                     color = Color.White
                 )
                 Text("Automatic playlist management by priority", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
-                Text("Automatic ad detection and skipping, using local AI", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "Automatic ad detection and skipping, using local AI",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             Box(Modifier.width(166.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 // The middle cover last, so that it is on top.
