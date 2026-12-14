@@ -11,7 +11,7 @@ See also:
 - `CHANGELOG.md`: what changed in each version.
 
 ## Standing instructions from the owner
-- **Release every new build** (the owner, 2026-12-14: "Always release and send me the apk for each new build"): after the checks and both reviews, open a PR to `main` and merge it when CI passes. Then publish a GitHub release `v<versionName>` with the debug APK (built from `main`), and send the APK in the conversation. Each build has a new version number.
+- **Release every new build** (the owner, 2026-12-14: "Always release and send me the apk for each new build"): after the checks and both reviews, open a PR to `main` and merge it when CI passes. Then start the Release workflow on `main` (`release.yml`: `gh api -X POST repos/biskyt/MyPodPlayer/actions/workflows/release.yml/dispatches -f ref=main`). It publishes the GitHub release `v<versionName>` with the debug APK and the version's CHANGELOG section: a Claude cloud session cannot make releases itself (HTTP 403). Also send the APK, built from `main`, in the conversation. Each build has a new version number.
 - **Write in plain English.** Use the `plain-english` skill (`.claude/skills/plain-english/SKILL.md`) for all text: documentation, code comments that explain behaviour, commit messages, PR descriptions, release notes and the app's own text (the owner, 2026-12-12).
 - **Run `/simplify` and `/code-review` before every commit** (the owner, 2026-12-12). Apply their findings, or note why one is skipped. Never commit first and review afterwards.
 - **Everything in one release** (the owner, 2026-12-12): 1.0.0 (2026-12-14) had every feature. Work in progress adds to the unreleased version's CHANGELOG section, with no new number.
