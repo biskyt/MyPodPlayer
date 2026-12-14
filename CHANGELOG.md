@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.8
+- A swipe no longer takes an episode out of Up next.
+- To delete an episode, use Delete in its menu.
+- On the open Fold, no mini player shows under the full player.
+- The player's Details button is no longer cut off on the open Fold.
+
 ## 1.0.7
 - The app is now signed with its own release key.
 - Back up first, uninstall the old app once, then install this one and restore.

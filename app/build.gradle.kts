@@ -15,8 +15,8 @@ android {
         applicationId = "com.biskyt.mypodplayer"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.0.7"
+        versionCode = 9
+        versionName = "1.0.8"
     }
 
     androidResources { localeFilters += listOf("en", "en-rGB") }
@@ -69,6 +69,8 @@ android {
             // A test JVM per two cores, up to 4 (each needs about 1 GB).
             it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
             it.systemProperty("robolectric.graphicsMode", "NATIVE")
+            // Store graphics and screenshots (StoreAssetsTest) are made only when asked for: -PstoreAssets
+            it.systemProperty("storeAssets", project.hasProperty("storeAssets").toString())
             // Robolectric downloads its Android image from Google's mirror of Maven Central, as Gradle does: Central
             // refuses busy cloud machines now and then (HTTP 429).
             it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")

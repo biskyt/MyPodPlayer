@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,12 +30,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -77,7 +73,8 @@ enum class QueueFilter(val label: String, val keep: (EpisodeRow) -> Boolean) {
 
 /**
  * "Up next": the queue, the app's one list. Each episode shows its state (download, scan). Filters show only the
- * episodes that download or wait for a scan. Drag the handle to move an episode, swipe it away to remove it.
+ * episodes that download or wait for a scan. Drag the handle to move an episode. Delete is only in an episode's menus,
+ * so no swipe takes an episode out.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -182,7 +179,6 @@ fun QueueScreen(container: AppContainer, connection: PlayerConnection, actionsFo
                 connection,
                 actionsFor,
                 onMove = { id, before -> scope.launch { container.queue.moveBefore(id, before) } },
-                onRemove = { id -> scope.launch { container.removeFromQueue(id) } },
                 canMove = filter == QueueFilter.ALL,
             )
         }
@@ -229,7 +225,6 @@ private fun Empty() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReorderableQueue(
     rows: List<EpisodeRow>,
@@ -237,7 +232,6 @@ private fun ReorderableQueue(
     connection: PlayerConnection,
     actionsFor: (EpisodeRow) -> List<EpisodeAction>,
     onMove: (Long, Long?) -> Unit,
-    onRemove: (Long) -> Unit,
     /** False in a filtered view: a drop place there is not a place in the whole queue. */
     canMove: Boolean = true,
 ) {
@@ -251,14 +245,10 @@ private fun ReorderableQueue(
     LaunchedEffect(rows) { if (dragging == null) order = rows }
     LazyColumn(state = list, contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
         items(order, key = { it.id }) { row ->
-            val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = {
-                if (it != SwipeToDismissBoxValue.Settled) onRemove(row.id)
-                it != SwipeToDismissBoxValue.Settled
-            })
             val lifted = dragging == row.id
             val scale by animateFloatAsState(if (lifted) 1.03f else 1f, label = "lift")
-            Box(
-                Modifier
+            EpisodeCard(
+                modifier = Modifier
                     .zIndex(if (lifted) 1f else 0f)
                     .graphicsLayer {
                         translationY = if (lifted) offset else 0f
@@ -266,64 +256,59 @@ private fun ReorderableQueue(
                         scaleY = scale
                     }
                     .then(if (dragging == null) Modifier.animateItem() else Modifier),
-            ) {
-                SwipeToDismissBox(state = dismiss, backgroundContent = {}) {
-                    EpisodeCard(
-                        row = row,
-                        playing = row.id == playingId,
-                        onPlay = { connection.play(row.id) },
-                        actions = { actionsFor(row) },
-                        leading = {
-                            if (canMove) {
-                                Icon(
-                                    Icons.Rounded.DragHandle,
-                                    "Move",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .padding(end = 8.dp)
-                                        .pointerInput(row.id) {
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = {
-                                                    dragging = row.id
-                                                    dragStart = order.indexOfFirst { it.id == row.id }
-                                                    offset = 0f
-                                                },
-                                                onDrag = { change, amount ->
-                                                    change.consume()
-                                                    offset += amount.y
-                                                    val at = order.indexOfFirst { it.id == row.id }
-                                                    val info = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == row.id }
-                                                        ?: return@detectDragGesturesAfterLongPress
-                                                    val target = when {
-                                                        offset > info.size / 2f && at < order.lastIndex -> at + 1
-                                                        offset < -info.size / 2f && at > 0 -> at - 1
-                                                        else -> at
-                                                    }
-                                                    if (target != at) {
-                                                        val neighbour = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
-                                                        offset -= (if (target > at) 1 else -1) * (neighbour?.size ?: info.size)
-                                                        order = order.toMutableList().apply { add(target, removeAt(at)) }
-                                                    }
-                                                },
-                                                onDragEnd = {
-                                                    val end = order.indexOfFirst { it.id == row.id }
-                                                    if (dragStart >= 0 && end != dragStart) onMove(row.id, order.getOrNull(end + 1)?.id)
-                                                    dragging = null
-                                                    offset = 0f
-                                                },
-                                                onDragCancel = {
-                                                    dragging = null
-                                                    offset = 0f
-                                                    order = latestRows
-                                                },
-                                            )
+                row = row,
+                playing = row.id == playingId,
+                onPlay = { connection.play(row.id) },
+                actions = { actionsFor(row) },
+                leading = {
+                    if (canMove) {
+                        Icon(
+                            Icons.Rounded.DragHandle,
+                            "Move",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .pointerInput(row.id) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            dragging = row.id
+                                            dragStart = order.indexOfFirst { it.id == row.id }
+                                            offset = 0f
                                         },
-                                )
-                            }
-                        },
-                    )
-                }
-            }
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            offset += amount.y
+                                            val at = order.indexOfFirst { it.id == row.id }
+                                            val info = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == row.id }
+                                                ?: return@detectDragGesturesAfterLongPress
+                                            val target = when {
+                                                offset > info.size / 2f && at < order.lastIndex -> at + 1
+                                                offset < -info.size / 2f && at > 0 -> at - 1
+                                                else -> at
+                                            }
+                                            if (target != at) {
+                                                val neighbour = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
+                                                offset -= (if (target > at) 1 else -1) * (neighbour?.size ?: info.size)
+                                                order = order.toMutableList().apply { add(target, removeAt(at)) }
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            val end = order.indexOfFirst { it.id == row.id }
+                                            if (dragStart >= 0 && end != dragStart) onMove(row.id, order.getOrNull(end + 1)?.id)
+                                            dragging = null
+                                            offset = 0f
+                                        },
+                                        onDragCancel = {
+                                            dragging = null
+                                            offset = 0f
+                                            order = latestRows
+                                        },
+                                    )
+                                },
+                        )
+                    }
+                },
+            )
         }
     }
 }
