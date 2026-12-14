@@ -4,6 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.biskyt.mypodplayer.PodApp
 import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.queue.Priorities
+import com.biskyt.mypodplayer.player.PlaybackService
 import com.biskyt.mypodplayer.work.extension
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -127,22 +128,47 @@ class QueueAndFilesTest {
     fun theEpisodeThatPlaysStaysInItsPlaceAndTheNextOneFollowsIt() = runBlocking {
         val db = container.db
         val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
-        val ids = db.episodes().insertAll((1..3).map { episode(show, it) })
+        val ids = db.episodes().insertAll((1..4).map { episode(show, it) })
+        ids.take(3).forEach { db.episodes().setDownloaded(it, 1, "/x/$it.mp3") }
         container.queue.replaceAll(ids)
         container.queue.startPlaying(db.episodes().get(ids[1])!!)
         assertEquals(ids, container.queue.ids())
         assertEquals(ids[2], container.queue.nextAfter(ids[1]))
-        // After the last one, the queue goes on from its top: the episodes above the one played first are not left out.
+        // The fourth one still downloads: it keeps its place, and the player goes on to the next download. After the
+        // last one, the queue goes on from its top: the episodes above the one played first are not left out.
         assertEquals(ids[0], container.queue.nextAfter(ids[2]))
+        assertEquals(ids[3], container.queue.ids().last())
         // Play next goes after the episode that plays, so that it really plays next.
         val extra = db.episodes().insertAll(listOf(episode(show, 5))).single()
         container.queue.playNext(db.episodes().get(extra)!!)
-        assertEquals(listOf(ids[0], ids[1], extra, ids[2]), container.queue.ids())
+        assertEquals(listOf(ids[0], ids[1], extra, ids[2], ids[3]), container.queue.ids())
         container.queue.remove(extra)
-        // An episode from its podcast's page goes to the top.
-        val other = db.episodes().insertAll(listOf(episode(show, 4))).single()
+        // A preview from the podcast's page streams and stays out of Up next, and nothing plays after it.
+        val other = db.episodes().insertAll(listOf(episode(show, 6))).single()
         container.queue.startPlaying(db.episodes().get(other)!!)
-        assertEquals(listOf(other) + ids, container.queue.ids())
+        assertEquals(ids, container.queue.ids())
+        assertEquals(null, container.queue.nextAfter(other))
+        // An episode in Up next that still downloads cannot play, from anywhere: the player gives no item. A preview can.
+        assertEquals(true, container.queue.waitsForDownload(ids[3]))
+        assertEquals(null, PlaybackService.itemFor(container, ids[3]))
+        assertEquals(false, container.queue.waitsForDownload(other))
+        assertEquals(other.toString(), PlaybackService.itemFor(container, other)!!.mediaItems.single().mediaId)
+        // Play next on the preview that plays puts it in Up next, after the episode played before it, and downloads it.
+        container.queue.playNext(db.episodes().get(other)!!)
+        assertEquals(other, container.queue.ids().first())
+        assertEquals(DownloadState.QUEUED, db.episodes().get(other)!!.download)
+    }
+
+    @Test
+    fun anEpisodeThatGoesIntoUpNextDownloads() = runBlocking {
+        val db = container.db
+        val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A", autoDownload = false))
+        val (first, second) = db.episodes().insertAll((1..2).map { episode(show, it) })
+        // Every way in starts the download, also for a show with sync off: here Play next and a whole new queue.
+        container.queue.playNext(db.episodes().get(first)!!)
+        assertEquals(DownloadState.QUEUED, db.episodes().get(first)!!.download)
+        container.queue.replaceAll(listOf(first, second))
+        assertEquals(DownloadState.QUEUED, db.episodes().get(second)!!.download)
     }
 
     @Test

@@ -21,6 +21,21 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
     /** The episode that plays now: the rules work only on the queue after it. */
     @Volatile private var nowPlayingId: Long? = null
 
+    /**
+     * Gets the episodes that a change put into Up next. Nothing in Up next streams (the owner, 2026-12-14), so the app
+     * starts the download of each one that has none ([AppContainer.downloadIntoUpNext]): every way in is covered here.
+     */
+    var onAdded: suspend (List<Long>) -> Unit = {}
+
+    /** True when [episodeId] is in Up next and its download is not done: it cannot play yet. A preview can. */
+    suspend fun waitsForDownload(episodeId: Long) = db.queue().isReady(episodeId) == false
+
+    /** Up next's downloads, in its order: the episodes that can play. */
+    suspend fun readyIds() = db.queue().readiness().filter { it.ready }.map { it.id }
+
+    /** Up next's episodes that cannot play yet: their downloads are not done. */
+    suspend fun waitingIds() = db.queue().readiness().filterNot { it.ready }.map { it.id }.toSet()
+
     val rows = db.episodes().observeQueue()
 
     suspend fun ids(): List<Long> = db.queue().items().map { it.episodeId }
@@ -32,12 +47,13 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
 
     /**
      * An episode starts to play. It stays in the queue, in its place, and the list marks it as playing (the owner,
-     * 2026-12-12: Up next is the one list). It leaves when it is played to its end. An episode that was not in the
-     * queue (played from its podcast's page) goes to the top.
+     * 2026-12-12: Up next is the one list). It leaves when it is played to its end. An episode that is not in the queue
+     * is a preview, and stays out.
      */
-    suspend fun startPlaying(episode: EpisodeEntity) {
+    fun startPlaying(episode: EpisodeEntity) {
+        // An episode that is not in Up next is a preview from its podcast's page (the owner, 2026-12-14): it streams and
+        // stays out of Up next, because everything in Up next is downloaded.
         nowPlayingId = episode.id
-        edit { q -> if (q.any { it.episodeId == episode.id }) q else QueuePlanner.place(q, QueueItem(episode.id, episode.showId), 0) }
     }
 
     /** True when [episodeId] is the episode that the player has. */
@@ -52,16 +68,18 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
      * first gets its next unplayed episodes in place of its new ones ([catchUp]).
      */
     suspend fun addNew(episodes: List<EpisodeEntity>) {
-        val shows = episodes.map { it.showId }.distinct().mapNotNull { db.shows().get(it) }
+        // Only shows with sync on: everything in Up next downloads (the top-up after a check starts the downloads).
+        val shows = episodes.map { it.showId }.distinct().mapNotNull { db.shows().get(it) }.filter { it.autoDownload }
         val oldestFirst = shows.filter { it.playOrder == PlayOrder.OLDEST_FIRST }
-        val oldestIds = oldestFirst.map { it.id }.toSet()
-        insert(episodes.filterNot { it.played || it.showId in oldestIds }.map { QueueItem(it.id, it.showId) })
+        val newestFirst = (shows - oldestFirst.toSet()).map { it.id }.toSet()
+        insert(episodes.filter { !it.played && it.showId in newestFirst }.map { QueueItem(it.id, it.showId) })
         catchUp(oldestFirst)
     }
 
     /** Tops up the queue of each show that plays oldest first with its oldest unplayed episodes. */
     suspend fun catchUp(shows: List<ShowEntity>) {
-        val catchingUp = shows.filter { it.subscribed && it.playOrder == PlayOrder.OLDEST_FIRST }
+        // Only shows with sync on: everything in Up next downloads, and sync off keeps a show's episodes off the phone.
+        val catchingUp = shows.filter { it.subscribed && it.autoDownload && it.playOrder == PlayOrder.OLDEST_FIRST }
         if (catchingUp.isEmpty()) return
         val queued = ids().toSet()
         val episodes = db.episodes().briefs(catchingUp.map { it.id }).groupBy { it.showId }
@@ -114,14 +132,13 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
     }
 
     /** Puts episodes in by their shows' rules. */
-    private suspend fun insert(items: List<QueueItem>) = lock.withLock {
-        if (items.isEmpty()) return@withLock
+    private suspend fun insert(items: List<QueueItem>) {
+        if (items.isEmpty()) return
         val rules = rules()
-        var added = false
-        val queue = afterPlaying(db.queue().items()) { rest, now ->
-            QueuePlanner.insertAll(rest, items, rules, now).also { added = it.added }.queue
+        // No write when nothing was added: each write makes the lists read the queue again.
+        edit { q ->
+            afterPlaying(q) { rest, now -> QueuePlanner.insertAll(rest, items, rules, now).let { if (it.added) it.queue else rest } }
         }
-        if (added) db.queue().replace(queue)
     }
 
     /**
@@ -135,8 +152,11 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
         return queue.take(at + 1) + change(queue.drop(at + 1), queue.getOrNull(at)?.turn)
     }
 
+    /** True when [episodeId] plays now from Up next. A preview that plays is not in Up next, so it can go in. */
+    private suspend fun playsInUpNext(episodeId: Long) = isPlaying(episodeId) && db.queue().isReady(episodeId) != null
+
     /** The episode that plays keeps its place: "Play next" and "Add to the end" do not move it. */
-    suspend fun playNext(episode: EpisodeEntity) = if (isPlaying(episode.id)) {
+    suspend fun playNext(episode: EpisodeEntity) = if (playsInUpNext(episode.id)) {
         Unit
     } else {
         edit { q ->
@@ -148,7 +168,7 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
         }
     }
 
-    suspend fun playLast(episode: EpisodeEntity) = if (isPlaying(episode.id)) {
+    suspend fun playLast(episode: EpisodeEntity) = if (playsInUpNext(episode.id)) {
         Unit
     } else {
         edit { q -> QueuePlanner.place(q, QueueItem(episode.id, episode.showId), q.size) }
@@ -159,7 +179,7 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
      * so its order does not matter.
      */
     suspend fun addByRule(episode: EpisodeEntity) {
-        if (isPlaying(episode.id)) return
+        if (playsInUpNext(episode.id)) return
         val rules = rules()
         edit { q ->
             afterPlaying(q.filterNot { it.episodeId == episode.id }) { rest, now ->
@@ -232,24 +252,42 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
      * The episode to play when [episodeId] ends: the one after it in the queue. After the last one, the queue goes on
      * from its top, so that the episodes above one that the user played first are not left out.
      */
-    suspend fun nextAfter(episodeId: Long): Long? = next(ids(), episodeId)
+    suspend fun nextAfter(episodeId: Long): Long? = next(db.queue().readiness(), episodeId)
 
     /** The episode that plays after [episodeId], as Up next changes. */
-    fun observeNextAfter(episodeId: Long): Flow<Long?> = db.queue().observeIds().map { next(it, episodeId) }
+    fun observeNextAfter(episodeId: Long): Flow<Long?> = db.queue().observeReadiness().map { next(it, episodeId) }
 
-    private fun next(q: List<Long>, episodeId: Long): Long? {
-        val at = q.indexOf(episodeId)
-        return q.getOrNull(at + 1).takeIf { at >= 0 } ?: q.firstOrNull { it != episodeId }
+    /**
+     * The next downloaded episode after [episodeId] (the owner, 2026-12-14: one that still downloads keeps its place, and
+     * the player goes on to the next one that is ready). After the last one, Up next goes on from its top. Nothing
+     * follows a preview, which is not in Up next.
+     */
+    private fun next(q: List<QueuedEpisode>, episodeId: Long): Long? {
+        val at = q.indexOfFirst { it.id == episodeId }
+        if (at < 0) return null
+        return (q.drop(at + 1) + q.take(at)).firstOrNull { it.ready }?.id
     }
 
     /** A whole queue in a given order (a restore's), one turn of the default priority apart. */
-    suspend fun replaceAll(episodeIds: List<Long>) = lock.withLock { db.queue().replaceIds(episodeIds.distinct()) }
+    suspend fun replaceAll(episodeIds: List<Long>) {
+        val added = lock.withLock {
+            val before = ids().toSet()
+            db.queue().replaceIds(episodeIds.distinct())
+            episodeIds.distinct() - before
+        }
+        if (added.isNotEmpty()) onAdded(added)
+    }
 
-    private suspend fun edit(change: suspend (List<QueueItem>) -> List<QueueItem>) = lock.withLock {
-        val items = db.queue().items()
-        val changed = change(items)
-        // No write when nothing changed: each write makes the lists read the queue again.
-        if (changed != items) db.queue().replace(changed)
+    private suspend fun edit(change: suspend (List<QueueItem>) -> List<QueueItem>) {
+        val added = lock.withLock {
+            val items = db.queue().items()
+            val changed = change(items)
+            // No write when nothing changed: each write makes the lists read the queue again.
+            if (changed != items) db.queue().replace(changed)
+            changed.map { it.episodeId } - items.map { it.episodeId }.toSet()
+        }
+        // After the lock: the download goes into Up next through [addDownloads], which takes the lock too.
+        if (added.isNotEmpty()) onAdded(added)
     }
 }
 

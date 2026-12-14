@@ -106,4 +106,22 @@ class EpisodePageUiTest {
         compose.onNodeWithText("Unsubscribe").performClick()
         compose.waitUntil(5_000) { exists("Unsubscribe from History Hour?") }
     }
+
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w400dp-h900dp")
+    fun aDownloadedEpisodesMenuOffersBothScans() {
+        runBlocking {
+            val show = app.container.db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "History Hour"))
+            val id = app.container.db.episodes().insertAll(
+                listOf(EpisodeEntity(showId = show, guid = "1", title = "The Romans", audioUrl = "a", publishedAt = 2)),
+            ).single()
+            app.container.db.episodes().setDownloaded(id, 1, "/x/1.mp3")
+            app.container.queue.replaceAll(listOf(id))
+        }
+        compose.setContent { AppRoot(app.container, PlayerConnection(app)) }
+        compose.waitUntil(5_000) { exists("The Romans") }
+        compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("More"))[0].performClick()
+        compose.waitUntil(5_000) { exists("Scan for ads: light") }
+        compose.onNodeWithText("Scan for ads: full").assertExists()
+    }
 }

@@ -39,6 +39,8 @@ class CatchUpTest {
         assertEquals(listOf(3L, 2L), CatchUp.ready(episodes, queue = listOf(3L), order = PlayOrder.OLDEST_FIRST, keep = 2))
         // Played episodes are never ready.
         assertEquals(listOf(2L, 3L, 4L), CatchUp.ready(episodes, queue = emptyList(), order = PlayOrder.OLDEST_FIRST, keep = 10))
+        // Everything in Up next is downloaded: queued episodes past the number to keep are ready too.
+        assertEquals(listOf(4L, 3L, 2L), CatchUp.ready(episodes, queue = listOf(4L, 3L, 2L), order = PlayOrder.NEWEST_FIRST, keep = 1))
     }
 
     @Test

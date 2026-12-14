@@ -25,10 +25,14 @@ class CarLibrary(private val container: AppContainer) {
         val db = container.db
         return when {
             parentId == ROOT -> listOf(upNext, podcasts)
-            parentId == UP_NEXT -> episodes(container.queue.ids())
-            parentId == RECENT -> episodes(listOfNotNull(LastPlayed.get(container.context) ?: container.queue.ids().firstOrNull()))
+            parentId == UP_NEXT -> episodes(container.queue.readyIds())
+            parentId == RECENT -> episodes(listOfNotNull(recent()))
             parentId == PODCASTS -> db.shows().subscribed().sortedBy { it.title.lowercase() }.map(::show)
-            else -> showFor(parentId)?.let { s -> db.episodes().newestUnplayed(s.id, MOST).map { episode(it, s) } }.orEmpty()
+            else -> showFor(parentId)?.let { s ->
+                // An episode in Up next that still downloads cannot play yet (nothing in Up next streams).
+                val waiting = container.queue.waitingIds()
+                db.episodes().newestUnplayed(s.id, MOST).filter { it.id !in waiting }.map { episode(it, s) }
+            }.orEmpty()
         }
     }
 
@@ -65,7 +69,7 @@ class CarLibrary(private val container: AppContainer) {
      * first episode in Up next, else its newest unplayed one. Else an episode whose title has the words.
      */
     suspend fun search(query: String): Long? {
-        val queue = container.queue.ids()
+        val queue = container.queue.readyIds()
         val words = query.trim().lowercase()
         if (words.isEmpty()) return queue.firstOrNull()
         val db = container.db
@@ -74,12 +78,17 @@ class CarLibrary(private val container: AppContainer) {
         val show = shows.firstOrNull { it.title.lowercase() == words }
             ?: shows.filter { words in it.title.lowercase() || it.title.lowercase() in words }.maxByOrNull { it.title.length }
         if (show != null) {
-            val episodes = db.episodes().forShow(show.id).filterNot { it.played }
+            val waiting = container.queue.waitingIds()
+            val episodes = db.episodes().forShow(show.id).filterNot { it.played || it.id in waiting }
             val ids = episodes.map { it.id }.toSet()
             return queue.firstOrNull { it in ids } ?: episodes.maxByOrNull { it.publishedAt }?.id
         }
-        return db.episodes().newestUnplayedTitled(words)?.id
+        return db.episodes().newestUnplayedTitled(words)?.id?.takeIf { it !in container.queue.waitingIds() }
     }
+
+    /** The episode to resume: the last one played, unless it waits for its download, else Up next's first download. */
+    private suspend fun recent(): Long? =
+        LastPlayed.get(container.context)?.takeIf { !container.queue.waitsForDownload(it) } ?: container.queue.readyIds().firstOrNull()
 
     private fun folder(id: String, title: String) = MediaItem.Builder()
         .setMediaId(id)

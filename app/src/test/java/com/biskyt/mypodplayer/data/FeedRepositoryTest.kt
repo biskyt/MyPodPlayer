@@ -52,8 +52,8 @@ class FeedRepositoryTest {
 
     @Test
     fun newEpisodesGoInTurns() = runBlocking {
-        // No downloads, so that only the new episodes go in.
-        container.settings.update { it.copy(showDefaults = it.showDefaults.copy(autoDownload = false)) }
+        // One episode to keep, so that only the first and the new episodes go in (each one downloads).
+        container.settings.update { it.copy(showDefaults = it.showDefaults.copy(keepDownloads = 1)) }
         // The feed helper dates episodes a day apart back from the newest: A 1 stays at now - 3 days below.
         feeds["a"] = rss("A", 1, now - 3 * DAY)
         feeds["b"] = rss("B", 1, now - DAY)
@@ -73,7 +73,7 @@ class FeedRepositoryTest {
         assertEquals(listOf("C 1", "C 2", "A 1", "B 1", "A 2", "A 3", "A 4"), queueTitles())
 
         // Later, a new episode of C still plays next.
-        container.queue.replaceAll(container.queue.ids().drop(5))
+        container.queue.ids().take(5).forEach { container.removeFromQueue(it) }
         feeds["c"] = rss("C", 3, now + 1000)
         container.refreshAll()
         assertEquals(listOf("C 3", "A 3", "A 4"), queueTitles())
@@ -114,14 +114,17 @@ class OldestFirstTest {
 
     @Test
     fun catchingUpPlaysTheOldestUnplayedEpisodeAndThenTheNext() = runBlocking {
-        // No downloads, so that only the catch-up rule fills the queue.
-        container.settings.update { it.copy(showDefaults = it.showDefaults.copy(autoDownload = false)) }
+        // One episode to keep, so that only the catch-up rule fills the queue (each one downloads).
+        container.settings.update { it.copy(showDefaults = it.showDefaults.copy(keepDownloads = 1)) }
         feed = rss("Old", 4, now - DAY)
         val show = container.feeds.subscribe(server.url("/old").toString())
         assertEquals(listOf("Old 4"), queueTitles())
 
-        // The user catches up: the newest leaves the queue, and the oldest goes in.
+        // The user catches up: the oldest goes in. The newest's download stays in Up next (each download is in it), until
+        // the user deletes it.
         container.feeds.setPlayOrder(show, PlayOrder.OLDEST_FIRST)
+        assertEquals(listOf("Old 1", "Old 4"), queueTitles())
+        container.removeFromQueue(container.queue.ids().last())
         assertEquals(listOf("Old 1"), queueTitles())
 
         // Played: the next oldest follows.
@@ -134,8 +137,8 @@ class OldestFirstTest {
         container.refreshAll()
         assertEquals(listOf("Old 2"), queueTitles())
 
-        // Back to newest first: the newest unplayed episode goes in.
+        // Back to newest first: the newest unplayed episode goes in first, and Old 2's download stays.
         container.feeds.setPlayOrder(show, PlayOrder.NEWEST_FIRST)
-        assertEquals(listOf("Old 5"), queueTitles())
+        assertEquals(listOf("Old 5", "Old 2"), queueTitles())
     }
 }

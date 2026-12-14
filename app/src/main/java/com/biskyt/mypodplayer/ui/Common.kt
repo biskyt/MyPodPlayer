@@ -80,3 +80,6 @@ fun kindName(kind: SegmentKind) = when (kind) {
 
 /** "1 episode" or "3 episodes". */
 fun count(n: Int, word: String) = if (n == 1) "1 $word" else "$n ${word}s"
+
+/** The message for a play from Up next of an episode that still downloads: nothing in Up next streams. */
+const val NOT_DOWNLOADED_YET = "This episode plays when its download is done"

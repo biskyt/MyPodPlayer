@@ -147,6 +147,12 @@ data class EpisodeState(
     val scanLevel: AdSettings.Scan?,
 )
 
+private const val READINESS =
+    "SELECT q.episodeId AS id, e.download = 'DONE' AS ready FROM queue q JOIN episode e ON e.id = q.episodeId ORDER BY q.position"
+
+/** An episode in Up next, and whether it can play: its download is done. */
+data class QueuedEpisode(val id: Long, val ready: Boolean)
+
 /** What the queue and the downloads need of an episode. */
 data class EpisodeBrief(
     val id: Long,
@@ -433,8 +439,23 @@ interface QueueDao {
     @Query("SELECT q.episodeId, e.showId, q.turn FROM queue q JOIN episode e ON e.id = q.episodeId ORDER BY q.position")
     suspend fun items(): List<QueueItem>
 
-    @Query("SELECT episodeId FROM queue ORDER BY position")
-    fun observeIds(): Flow<List<Long>>
+    /** Up next in its order, each episode with whether its download is done: only a download plays from Up next. */
+    @Query(READINESS)
+    suspend fun readiness(): List<QueuedEpisode>
+
+    @Query(READINESS)
+    fun observeReadiness(): Flow<List<QueuedEpisode>>
+
+    /** Whether [episodeId]'s download is done, or null when it is not in Up next. */
+    @Query("SELECT e.download = 'DONE' FROM queue q JOIN episode e ON e.id = q.episodeId WHERE q.episodeId = :episodeId")
+    suspend fun isReady(episodeId: Long): Boolean?
+
+    /** The episodes in Up next that have no download, and do not download now: a repair for older data. */
+    @Query(
+        "SELECT e.id, e.showId, e.publishedAt, e.played, e.download, e.failedAt FROM queue q JOIN episode e ON e.id = q.episodeId " +
+            "WHERE e.download NOT IN ('QUEUED', 'RUNNING', 'DONE')",
+    )
+    suspend fun withoutDownload(): List<EpisodeBrief>
 
     @Query("DELETE FROM queue")
     suspend fun clear()
