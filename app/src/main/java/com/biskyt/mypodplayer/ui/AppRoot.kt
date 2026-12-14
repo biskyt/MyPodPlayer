@@ -377,7 +377,7 @@ private fun rememberEpisodeActions(
                 if (row.analysis == AnalysisState.DONE || row.analysis == AnalysisState.FAILED) {
                     add(EpisodeAction("About the last scan", EpisodeAction.Role.SCAN_INFO) { currentAbout(row) })
                 }
-                add(EpisodeAction("Go to the podcast", EpisodeAction.Role.SHOW) { currentOpenShow(row.showId) })
+                add(EpisodeAction(OPEN_PODCAST, EpisodeAction.Role.SHOW) { currentOpenShow(row.showId) })
             }
         }
     }

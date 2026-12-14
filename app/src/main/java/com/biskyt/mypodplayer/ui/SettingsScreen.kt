@@ -59,7 +59,6 @@ import com.biskyt.mypodplayer.data.PAUSE_BACK_MS
 import com.biskyt.mypodplayer.data.Settings
 import com.biskyt.mypodplayer.importer.ImportReport
 import com.biskyt.mypodplayer.importer.OpmlFiles
-import com.biskyt.mypodplayer.importer.PodcastAddict
 import com.biskyt.mypodplayer.player.logsFile
 import com.biskyt.mypodplayer.ui.theme.CARD_ALPHA
 import com.biskyt.mypodplayer.work.Jobs
@@ -92,9 +91,6 @@ fun SettingsScreen(container: AppContainer) {
         importing = null
     }
 
-    val addict = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) runImport { progress -> PodcastAddict.importFile(context, container, uri, progress) }
-    }
     val opmlIn = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) runImport { progress -> OpmlFiles.import(context, container, uri, progress) }
     }
@@ -177,10 +173,6 @@ fun SettingsScreen(container: AppContainer) {
             Group("Backup") { BackupRows(container, s) }
 
             Group("Library") {
-                LinkRow(
-                    "Import from Podcast Addict",
-                    "Your podcasts, played episodes, places and playlist. In Podcast Addict: Settings › Backup / Restore › Backup.",
-                ) { addict.launch(arrayOf("*/*")) }
                 LinkRow("Import an OPML file") { opmlIn.launch(arrayOf("*/*")) }
                 LinkRow("Export your podcasts (OPML)") { opmlOut.launch("MyPodPlayer.opml") }
             }
@@ -248,10 +240,6 @@ fun SettingsScreen(container: AppContainer) {
                 Text(
                     buildString {
                         append("${count(r.shows, "podcast")} added.\n")
-                        if (r.played > 0) append("${r.played} episodes marked as played.\n")
-                        if (r.resumed > 0) append("${r.resumed} episodes keep their place.\n")
-                        if (r.queued > 0) append("${r.queued} episodes in the queue.\n")
-                        if (r.notFound > 0) append("${r.notFound} episodes are no longer in their feeds.\n")
                         if (r.failedShows.isNotEmpty()) append("Could not read: ${r.failedShows.joinToString()}.")
                     }.trim(),
                 )
