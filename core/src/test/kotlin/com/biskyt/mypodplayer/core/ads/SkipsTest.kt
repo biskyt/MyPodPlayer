@@ -55,8 +55,11 @@ class InsertionChoiceTest {
         assertEquals(AdSettings.Scan.AUDIO, read("""{"transcribe":false,"v":2}""").scan)
         assertEquals(AdSettings.Scan.NONE, read("""{"find":false,"insertion":"DETECT","v":2}""").scan)
         assertEquals(AdSettings.Insertion.DETECT, read("""{"find":false,"insertion":"DETECT","v":2}""").insertion)
-        // Before build 12, a show whose adverts played gets no scan.
-        assertEquals(AdSettings(scan = AdSettings.Scan.NONE), read("""{"area":"START","skipAds":false}"""))
+        // Before build 12, a show whose adverts played gets no scan, and its own "Do not skip" for adverts (1.0.5).
+        assertEquals(
+            AdSettings(scan = AdSettings.Scan.NONE, skips = SkipOverrides(adverts = false)),
+            read("""{"area":"START","skipAds":false}"""),
+        )
     }
 
     /** What this build saves reads back the same, and a new show has Ask and a light scan. */
@@ -66,7 +69,8 @@ class InsertionChoiceTest {
         for (saved in listOf(
             AdSettings(),
             AdSettings(scan = AdSettings.Scan.NONE),
-            AdSettings(AdSettings.Insertion.DETECT, AdSettings.Scan.FULL)
+            AdSettings(AdSettings.Insertion.DETECT, AdSettings.Scan.FULL),
+            AdSettings(skips = SkipOverrides(adverts = false, intros = true)),
         )) {
             assertEquals(saved, read(json.encodeToString(AdSettings.serializer(), saved)))
         }
@@ -82,33 +86,39 @@ class InsertionChoiceTest {
         assertEquals(true, AdSettings().askWithoutAds)
     }
 
-    /** A choice turned off stops the skips of the parts that it found before. */
+    /**
+     * The player skips every found part of a kind that is on, whatever found it (the owner, 2026-12-14): a compare's find
+     * from an earlier "Detect" still skips on a podcast that now asks for no ads.
+     */
     @Test
-    fun onlyThePartsOfTheChoicesThatAreOnAreSkipped() {
+    fun everyFoundPartOfAKindThatIsOnIsSkipped() {
         val inserted = Segment(0, 60_000, SegmentKind.AD, SegmentSource.COMPARE)
-        val sponsor = Segment(100_000, 160_000, SegmentKind.SPONSOR, SegmentSource.TRANSCRIPT)
-        val intro = Segment(200_000, 230_000, SegmentKind.INTRO, SegmentSource.REPEATED)
-        val all = listOf(inserted, sponsor, intro)
-        assertEquals(all, AdSettings(AdSettings.Insertion.DETECT).skippable(all))
-        assertEquals(listOf(inserted), AdSettings(AdSettings.Insertion.DETECT, AdSettings.Scan.NONE).skippable(all))
-        assertEquals(listOf(sponsor, intro), AdSettings().skippable(all))
-        assertEquals(emptyList<Segment>(), AdSettings(AdSettings.Insertion.OFF, AdSettings.Scan.NONE).skippable(all))
-        // The audio scan keeps its own finds, not a light scan's transcript finds; the user's own marks always.
-        val mine = Segment(300_000, 330_000, SegmentKind.AD, SegmentSource.USER)
-        assertEquals(listOf(intro, mine), AdSettings(scan = AdSettings.Scan.AUDIO).skippable(all + mine))
-        assertEquals(listOf(mine), AdSettings(AdSettings.Insertion.OFF, AdSettings.Scan.NONE).skippable(all + mine))
+        val intro = Segment(100_000, 130_000, SegmentKind.INTRO, SegmentSource.REPEATED)
+        val parts = listOf(inserted, intro)
+        assertEquals(inserted, Segments.skipAt(parts, 10_000, Skips().kinds))
+        // Intros are off by default.
+        assertEquals(null, Segments.skipAt(parts, 110_000, Skips().kinds))
     }
 
-    /** A scan that the user started from an episode's menu skips its finds, also on a podcast with no scan. */
+    /** A show set to hear its adverts before 1.0.5 ("Off" and "No scan", or no advert skip) keeps hearing them. */
     @Test
-    fun anEpisodesOwnScanLevelSkipsItsFinds() {
-        val sponsor = Segment(100_000, 160_000, SegmentKind.SPONSOR, SegmentSource.TRANSCRIPT)
-        val off = AdSettings(AdSettings.Insertion.OFF, AdSettings.Scan.NONE)
-        assertEquals(emptyList<Segment>(), off.forEpisode(null).skippable(listOf(sponsor)))
-        assertEquals(listOf(sponsor), off.forEpisode(AdSettings.Scan.LIGHT).skippable(listOf(sponsor)))
-        // The ad insertion choice stays the podcast's.
-        assertEquals(AdSettings.Insertion.OFF, off.forEpisode(AdSettings.Scan.FULL).insertion)
-        assertEquals(AdSettings.Scan.FULL, off.forEpisode(AdSettings.Scan.FULL).scan)
+    fun aShowThatHeardItsAdvertsKeepsHearingThem() {
+        val heard = SkipOverrides(adverts = false)
+        assertEquals(heard, read("""{"insertion":"OFF","scan":"NONE","v":3}""").skips)
+        assertEquals(heard, read("""{"skipAds":false}""").skips)
+        assertEquals(SkipOverrides(), read("""{"insertion":"ASK","scan":"LIGHT","v":3}""").skips)
+        // A value saved by 1.0.5 is as the user left it.
+        assertEquals(SkipOverrides(), read("""{"insertion":"OFF","scan":"NONE","v":4}""").skips)
+    }
+
+    /** A show's own skip choices win over Settings › Skip; with none, Settings decides (the owner, 2026-12-14). */
+    @Test
+    fun aShowsOwnChoicesWinOverSettings() {
+        val app = Skips(adverts = true, intros = false, outros = true, promos = true)
+        assertEquals(app, app.with(SkipOverrides()))
+        val own = app.with(SkipOverrides(adverts = false, intros = true))
+        assertEquals(Skips(adverts = false, intros = true, outros = true, promos = true), own)
+        assertEquals(setOf(SegmentKind.INTRO, SegmentKind.OUTRO, SegmentKind.PROMO), own.kinds)
     }
 
     /** The check suggests Ask or Detect, never Off: Off is the user's own choice. */

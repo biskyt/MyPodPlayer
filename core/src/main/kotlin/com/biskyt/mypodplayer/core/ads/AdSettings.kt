@@ -13,9 +13,11 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * A show's settings for adverts (the owner, 2026-12-13): first what the download does about inserted adverts
- * ([insertion]), then how much of each download is scanned ([scan]). What the player skips is one choice for the whole
- * app ([Skips]): to play a show's adverts, choose "Off" for both.
+ * A show's settings for adverts (the owner, 2026-12-13): what the download does about inserted adverts ([insertion]),
+ * how much of each download is scanned ([scan]), and the show's own skip choices ([skips]). [insertion] and [scan]
+ * decide only what the next download and scan look for. The player skips every found part of a kind that is on, in
+ * Settings › Skip or in [skips], whatever found it (the owner, 2026-12-14): to play a show's adverts, set its adverts
+ * to "Don't skip".
  */
 @OptIn(ExperimentalSerializationApi::class)
 @KeepGeneratedSerializer
@@ -29,6 +31,8 @@ data class AdSettings(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault
     val scan: Scan = Scan.LIGHT,
+    /** The show's own skip choices, over Settings › Skip (the owner, 2026-12-14). */
+    val skips: SkipOverrides = SkipOverrides(),
 ) {
     /** One of three, as the owner chose (2026-12-13): a host that answers the request has no adverts to find. */
     enum class Insertion {
@@ -66,26 +70,12 @@ data class AdSettings(
 
     /**
      * The settings for one episode: a scan that the user started from the episode's menu has its own level
-     * (`EpisodeEntity.scanLevel`), for that scan and for the skips of what it found. The ad insertion choice stays.
+     * (`EpisodeEntity.scanLevel`). The ad insertion choice stays.
      */
     fun forEpisode(level: Scan?) = if (level == null) this else copy(scan = level)
 
     /** The scan makes a transcript. */
     val transcribes get() = scan >= Scan.LIGHT
-
-    /**
-     * The found parts that the player can skip: the compare's only with [Insertion.DETECT], the transcript's only with
-     * a light or full scan, and the chapters' and the intro and outro's from the audio scan up. A part that the user
-     * marked always. So a choice turned down stops the skips of the parts that it found before.
-     */
-    fun skippable(segments: List<Segment>) = segments.filter {
-        when (it.source) {
-            SegmentSource.COMPARE -> insertion == Insertion.DETECT
-            SegmentSource.TRANSCRIPT -> transcribes
-            SegmentSource.USER -> true
-            SegmentSource.CHAPTERS, SegmentSource.REPEATED -> scan >= Scan.AUDIO
-        }
-    }
 }
 
 /**
@@ -103,8 +93,8 @@ data class AdSettings(
  */
 @OptIn(ExperimentalSerializationApi::class)
 object SavedAdSettings : JsonTransformingSerializer<AdSettings>(AdSettings.generatedSerializer()) {
-    /** 2: build 19, with Ask as the default. 3: build 21, with the scan levels. */
-    const val FORMAT = 3
+    /** 2: build 19, with Ask as the default. 3: build 21, with the scan levels. 4: 1.0.5, with the show's own skips. */
+    const val FORMAT = 4
 
     private val OLD_KEYS =
         setOf("find", "area", "firstMinutes", "lastMinutes", "transcribe", "introOutro", "skipAds", "withoutInsertedAds", "compare")
@@ -116,6 +106,19 @@ object SavedAdSettings : JsonTransformingSerializer<AdSettings>(AdSettings.gener
         if (element !is JsonObject) return element
         val format = element["v"]?.jsonPrimitive?.intOrNull ?: 1
         if (format >= FORMAT) return element
+        val levels = if (format >= 3) element else levels(element, format)
+        // Until 1.0.5, "Off" with "No scan" was how to hear a show's adverts: the old finds did not skip. Since 1.0.5 every
+        // find skips by its kind, so such a show gets its own "Do not skip" for adverts, once.
+        // Before build 12, a show's own advert skip turned off ("skipAds") was the same choice.
+        val heard = element["skipAds"]?.jsonPrimitive?.booleanOrNull == false ||
+            levels["insertion"]?.jsonPrimitive?.content == AdSettings.Insertion.OFF.name &&
+            levels["scan"]?.jsonPrimitive?.content == AdSettings.Scan.NONE.name
+        if (!heard || "skips" in levels) return levels
+        return JsonObject(levels + ("skips" to JsonObject(mapOf("adverts" to JsonPrimitive(false)))))
+    }
+
+    /** A value of format 1 or 2 with one ad insertion choice and a scan level, as format 3 has them. */
+    private fun levels(element: JsonObject, format: Int): JsonObject {
         fun off(key: String) = element[key]?.jsonPrimitive?.booleanOrNull == false
         val played = off("skipAds") || off("find")
         val insertion = when {

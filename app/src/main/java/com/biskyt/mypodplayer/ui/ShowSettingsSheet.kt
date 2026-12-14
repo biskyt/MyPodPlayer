@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.ads.AdInsertionCheck
 import com.biskyt.mypodplayer.core.ads.AdSettings
+import com.biskyt.mypodplayer.core.ads.SkipOverrides
 import com.biskyt.mypodplayer.core.queue.PlayOrder
 import com.biskyt.mypodplayer.core.queue.Priorities
 import com.biskyt.mypodplayer.data.ShowDefaults
@@ -48,6 +49,7 @@ fun ShowSettingsSheet(container: AppContainer, show: ShowEntity, host: String?, 
             host?.let { Hint("This podcast is hosted on $it.") }
             AdInsertionButton(container, show)
         },
+        ownSkips = true,
     ) {
         FeedAddress(container, show)
         if (show.clips.isNotEmpty()) {
@@ -94,6 +96,8 @@ private fun ShowOptionsSheet(
     onSave: ((ShowEntity) -> ShowEntity) -> Unit,
     onOrder: (PlayOrder) -> Unit = { order -> onSave { it.copy(playOrder = order) } },
     insertionTest: @Composable () -> Unit = {},
+    /** A podcast's own skip choices. Default Podcast Settings has none: Settings › Skip is the default. */
+    ownSkips: Boolean = false,
     extra: @Composable () -> Unit,
 ) {
     fun save(change: (ShowEntity) -> ShowEntity) = onSave(change)
@@ -149,6 +153,8 @@ private fun ShowOptionsSheet(
             SCAN_CHOICES.forEach { c ->
                 RadioRow(c.title, show.ads.scan == c.scan, c.detail) { ads { it.copy(scan = c.scan) } }
             }
+
+            if (ownSkips) SkipChoices(show.ads.skips) { change -> ads { it.copy(skips = change(it.skips)) } }
             extra()
             Spacer(Modifier.height(32.dp))
         }
@@ -187,7 +193,7 @@ private class ScanChoice(val scan: AdSettings.Scan, val title: String, val detai
 
 /** The four scan levels (the owner, 2026-12-13). Settings › Skip chooses what is skipped. */
 private val SCAN_CHOICES = listOf(
-    ScanChoice(AdSettings.Scan.NONE, "No scan", "Only the ads that \"Detect\" finds are skipped."),
+    ScanChoice(AdSettings.Scan.NONE, "No scan", "Only \"Detect\" looks for inserted ads."),
     ScanChoice(AdSettings.Scan.AUDIO, "Audio scan", "Chapters, and the show's own intro and outro. No transcript."),
     ScanChoice(
         AdSettings.Scan.LIGHT,
@@ -276,4 +282,22 @@ private fun AdInsertionButton(container: AppContainer, show: ShowEntity) {
             scope.launch { container.saveShow(show.id) { it.copy(ads = it.ads.copy(insertion = best)) } }
         }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Use the best choice: \"$name\"") }
     }
+}
+
+/** The show's own skip choices, over Settings › Skip (the owner, 2026-12-14). */
+@Composable
+private fun SkipChoices(own: SkipOverrides, onChange: ((SkipOverrides) -> SkipOverrides) -> Unit) {
+    SectionTitle("Skip")
+    Hint("The player skips each found part of a kind that is on, whatever found it.")
+    SkipChoice("Adverts and sponsor messages", own.adverts) { v -> onChange { it.copy(adverts = v) } }
+    SkipChoice("Intros", own.intros) { v -> onChange { it.copy(intros = v) } }
+    SkipChoice("Outros", own.outros) { v -> onChange { it.copy(outros = v) } }
+    SkipChoice("Self promotion", own.promos) { v -> onChange { it.copy(promos = v) } }
+}
+
+/** One of a show's own skip choices: as in Settings › Skip (null), skip (true) or do not skip (false). */
+@Composable
+private fun SkipChoice(title: String, value: Boolean?, onChange: (Boolean?) -> Unit) {
+    Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 20.dp, top = 8.dp))
+    ChoiceRow(listOf(null to "As in Settings", true to "Skip", false to "Do not skip"), value, onChange)
 }

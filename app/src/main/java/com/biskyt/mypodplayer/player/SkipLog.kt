@@ -128,7 +128,7 @@ class SkipRecorder(
     }
 
     private suspend fun entry(time: String, e: EpisodeEntity, show: ShowEntity?, move: SkipReport.Move): String {
-        val skips = container.settings.current().skips
+        val skips = container.settings.current().skips.with(show?.ads?.skips)
         val cues = transcriptFile(container.context, e.id).takeIf { it.exists() }
             ?.let { f -> runCatching { Transcript.parseTimed(f.readText()) }.getOrNull() }
         val about = SkipReport.Episode(

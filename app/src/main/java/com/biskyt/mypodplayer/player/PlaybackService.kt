@@ -25,9 +25,9 @@ import androidx.media3.session.SessionError
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.MainActivity
 import com.biskyt.mypodplayer.PodApp
-import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.core.ads.Segments
+import com.biskyt.mypodplayer.core.ads.SkipOverrides
 import com.biskyt.mypodplayer.core.ads.SkipReport
 import com.biskyt.mypodplayer.core.ads.Skips
 import com.biskyt.mypodplayer.data.DownloadState
@@ -47,6 +47,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 
@@ -94,8 +95,9 @@ class PlaybackService : MediaLibraryService() {
     private var current: EpisodeEntity? = null
     private var currentShow: ShowEntity? = null
 
-    /** The show's advert settings: they choose which found parts the player skips. */
-    private var ads = NO_SCAN
+    /** Settings › Skip, the show's own skip choices, and both together: what the player skips in this episode. */
+    private var appSkips = Skips()
+    private var showSkips: SkipOverrides? = null
     private var skips = Skips()
     private var backMs = Settings().skipBackSeconds * 1000L
     private var forwardMs = Settings().skipForwardSeconds * 1000L
@@ -155,7 +157,8 @@ class PlaybackService : MediaLibraryService() {
                 backMs = s.skipBackSeconds * 1000L
                 forwardMs = s.skipForwardSeconds * 1000L
                 bleep = s.skipBleep
-                skips = s.skips
+                appSkips = s.skips
+                skips = appSkips.with(showSkips)
                 backOnPause = s.backOnPause
             }
         }
@@ -317,22 +320,28 @@ class PlaybackService : MediaLibraryService() {
         c.queue.startPlaying(episode)
         val show = c.db.shows().get(episode.showId)
         currentShow = show
-        ads = show?.ads ?: NO_SCAN
+        showSkips = show?.ads?.skips
         // Read here too: the settings' first value can come after a headset's play starts the service.
         val settings = c.settings.current()
-        skips = settings.skips
+        appSkips = settings.skips
+        skips = appSkips.with(showSkips)
         backOnPause = settings.backOnPause
         exo.playbackParameters = exo.playbackParameters.withSpeed(show?.speed ?: settings.speed)
-        // An analysis can finish while the episode plays: its parts then count at once.
         follow = scope.launch {
+            // A change of the show's own skip choices counts at once, in this episode too.
+            launch {
+                c.db.shows().observe(episode.showId).drop(1).collect { s ->
+                    currentShow = s
+                    showSkips = s?.ads?.skips
+                    skips = appSkips.with(showSkips)
+                }
+            }
+            // An analysis can finish while the episode plays: its parts then count at once.
             c.db.episodes().observe(episode.id).collect { e ->
                 if (e != null && e.id == current?.id) current = e
             }
         }
     }
-
-    /** The parts of [episode] that the player skips: by its show's choices, or the scan level chosen for it. */
-    private fun skippable(episode: EpisodeEntity) = ads.forEpisode(episode.scanLevel).skippable(episode.segments)
 
     /**
      * Settings › Go back 3 seconds after a pause: moves the place back [PAUSE_BACK_MS]. Not into a part that the player
@@ -342,7 +351,7 @@ class PlaybackService : MediaLibraryService() {
         if (!backOnPause || exo.playbackState == Player.STATE_ENDED) return
         val at = exo.currentPosition
         val back = (at - PAUSE_BACK_MS).coerceAtLeast(1)
-        val skipped = current?.let(::skippable).orEmpty()
+        val skipped = current?.segments.orEmpty()
             .firstOrNull { it.kind in skips.kinds && back in it.startMs until it.endMs && at >= it.endMs }
         exo.seekTo(skipped?.endMs ?: back)
     }
@@ -355,7 +364,8 @@ class PlaybackService : MediaLibraryService() {
             val episode = current ?: continue
             if (++ticks % SAVE_EVERY == 0) savePlace()
             val position = exo.currentPosition
-            val segment = Segments.skipAt(skippable(episode), position, skips.kinds)
+            // Every found part of a kind that is on, whatever found it (the owner, 2026-12-14).
+            val segment = Segments.skipAt(episode.segments, position, skips.kinds)
             if (segment != null && allowed.add(segment)) {
                 exo.seekTo(segment.endMs)
                 if (bleep) SkipSound.play(segment.kind)
@@ -411,8 +421,6 @@ class PlaybackService : MediaLibraryService() {
             Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
         )
 
-        /** No show yet: nothing is skipped. */
-        private val NO_SCAN = AdSettings(AdSettings.Insertion.OFF, AdSettings.Scan.NONE)
         private const val SAVE_EVERY = 20
 
         private fun nothing() = MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0)

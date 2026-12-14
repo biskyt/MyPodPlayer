@@ -381,7 +381,7 @@ class AppContainer(
         }
         val after = db.shows().get(showId)
         if (before != null && after?.priority != before.priority) queue.takeNewTurns(listOf(showId))
-        // A new scan level is the user's choice for every episode: "No scan" stops the skips of a scan from the menu too.
+        // A new scan level is the user's choice for every episode: the next scan of each one uses it.
         if (before != null && after != null && after.ads.scan != before.ads.scan) db.episodes().clearScanLevels(listOf(showId))
         topUpDownloads(setOf(showId))
     }
