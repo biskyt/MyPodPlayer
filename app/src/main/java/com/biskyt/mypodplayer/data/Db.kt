@@ -120,6 +120,13 @@ data class EpisodeEntity(
      * scan of this episode uses it ([AdSettings.forEpisode]). Null: the podcast's level.
      */
     val scanLevel: AdSettings.Scan? = null,
+    /**
+     * The size of the file in which [segments] were found. A new download of the same size is the same file, so its
+     * parts stay with no new scan (the owner, 2026-12-14). Null: not known (found before 1.0.7, or none).
+     */
+    val scannedBytes: Long? = null,
+    /** The download is a new copy with other inserted adverts: the next scan only compares, and moves the parts ([ShowTime]). */
+    @ColumnInfo(defaultValue = "0") val moveMarkers: Boolean = false,
 )
 
 @Entity(tableName = "queue")
@@ -145,6 +152,7 @@ data class EpisodeState(
     val download: DownloadState,
     val segments: List<Segment>,
     val scanLevel: AdSettings.Scan?,
+    val scannedBytes: Long?,
 )
 
 private const val READINESS =
@@ -362,7 +370,7 @@ interface EpisodeDao {
     /** The episodes that a backup keeps: with a state of their own (played, a place, deleted, found parts) or in Up next. */
     @Query(
         "SELECT id, showId, guid, title, audioUrl, publishedAt, durationMs, played, positionMs, playedAt, download, segments, " +
-            "scanLevel " +
+            "scanLevel, scannedBytes " +
             "FROM episode WHERE played = 1 OR positionMs > 0 OR download = 'REMOVED' OR segments != '[]' " +
             "OR id IN (SELECT episodeId FROM queue)",
     )
@@ -427,8 +435,14 @@ interface EpisodeDao {
     @Query("SELECT audioUrl FROM episode WHERE showId = :showId ORDER BY publishedAt DESC LIMIT 1")
     suspend fun newestAudio(showId: Long): String?
 
-    @Query("UPDATE episode SET segments = :segments, analysis = 'DONE', analysisNote = :note WHERE id = :id")
-    suspend fun setSegments(id: Long, segments: List<Segment>, note: String?)
+    @Query(
+        "UPDATE episode SET segments = :segments, analysis = 'DONE', analysisNote = :note, scannedBytes = :bytes, " +
+            "moveMarkers = 0 WHERE id = :id",
+    )
+    suspend fun setSegments(id: Long, segments: List<Segment>, note: String?, bytes: Long?)
+
+    @Query("UPDATE episode SET moveMarkers = 1 WHERE id = :id")
+    suspend fun setMoveMarkers(id: Long)
 
     @Query("UPDATE episode SET durationMs = :durationMs WHERE id = :id AND (durationMs IS NULL OR durationMs != :durationMs)")
     suspend fun setDuration(id: Long, durationMs: Long)
@@ -478,7 +492,7 @@ interface QueueDao {
 
 @Database(
     entities = [ShowEntity::class, EpisodeEntity::class, QueueEntry::class],
-    version = 7,
+    version = 8,
     exportSchema = true,
     autoMigrations = [
         // 2: each show's play order (newest or oldest unplayed first), from the column's default.
@@ -493,6 +507,8 @@ interface QueueDao {
         AutoMigration(from = 5, to = 6, spec = PodDatabase.To6::class),
         // 7: the scan level that the user chose for one episode (the owner, 2026-12-14).
         AutoMigration(from = 6, to = 7),
+        // 8: the size of the file that the parts were found in, and parts to move to a new download (the owner, 2026-12-14).
+        AutoMigration(from = 7, to = 8, spec = PodDatabase.To8::class),
     ],
 )
 @TypeConverters(Converters::class)
@@ -517,6 +533,18 @@ abstract class PodDatabase : RoomDatabase() {
         override fun onPostMigrate(db: SupportSQLiteDatabase) {
             db.execSQL("UPDATE show SET priority = ${Priorities.ALWAYS_NEXT} WHERE queueMode = 'NEXT'")
             db.execSQL("UPDATE queue SET turn = position * ${Priorities.STEP}")
+        }
+    }
+
+    /**
+     * Found parts from before 1.0.7 get the size of the file that they were found in: the download on the phone. So a
+     * backup keeps it, and a new download of the same file keeps its parts.
+     */
+    class To8 : AutoMigrationSpec {
+        override fun onPostMigrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "UPDATE episode SET scannedBytes = downloadedBytes WHERE segments != '[]' AND download = 'DONE' AND downloadedBytes > 0",
+            )
         }
     }
 

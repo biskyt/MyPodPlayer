@@ -3,6 +3,9 @@
 ## 1.0.7
 - The app is now signed with its own release key.
 - Back up first, uninstall the old app once, then install this one and restore.
+- A new download of a scanned episode keeps its found parts when the file is the same.
+- On "Detect", a new download only compares, and the parts move with its adverts.
+- Backups keep each scanned file's size, so a restore rescans only where needed.
 
 ## 1.0.6
 - A podcast's skip choices say "App default" in place of "As in Settings".

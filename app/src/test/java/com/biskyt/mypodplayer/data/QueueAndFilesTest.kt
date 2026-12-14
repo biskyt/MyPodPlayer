@@ -3,6 +3,9 @@ package com.biskyt.mypodplayer.data
 import androidx.test.core.app.ApplicationProvider
 import com.biskyt.mypodplayer.PodApp
 import com.biskyt.mypodplayer.core.ads.AdSettings
+import com.biskyt.mypodplayer.core.ads.Segment
+import com.biskyt.mypodplayer.core.ads.SegmentKind
+import com.biskyt.mypodplayer.core.ads.SegmentSource
 import com.biskyt.mypodplayer.core.queue.Priorities
 import com.biskyt.mypodplayer.player.PlaybackService
 import com.biskyt.mypodplayer.work.extension
@@ -70,7 +73,7 @@ class QueueAndFilesTest {
             (1..4).map { EpisodeEntity(showId = show, guid = "$it", title = "E$it", audioUrl = "https://a.example/$it.mp3") },
         )
         ids.take(3).forEach { db.episodes().setDownloaded(it, 1, "/x/$it.mp3") }
-        db.episodes().setSegments(ids[0], emptyList(), null)
+        db.episodes().setSegments(ids[0], emptyList(), null, null)
         db.episodes().setAnalysis(ids[1], AnalysisState.WAITING, null)
         // Episode 3 was never scanned, and episode 4 is not downloaded.
         assertEquals(2, container.scanAllDownloads())
@@ -103,7 +106,7 @@ class QueueAndFilesTest {
         val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
         val ids = db.episodes().insertAll((1..3).map { episode(show, it) })
         ids.forEach { db.episodes().setDownloaded(it, 1, "/x/$it.mp3") }
-        db.episodes().setSegments(ids[0], emptyList(), null)
+        db.episodes().setSegments(ids[0], emptyList(), null, null)
         db.episodes().setAnalysis(ids[1], AnalysisState.RUNNING, null)
         db.episodes().setAnalysis(ids[2], AnalysisState.WAITING, null)
         container.stopAllScans()
@@ -242,6 +245,46 @@ class QueueAndFilesTest {
         // A new scan level for the podcast is the user's choice for every episode: "No scan" stops this one's skips too.
         container.saveShow(show) { it.copy(ads = it.ads.copy(scan = AdSettings.Scan.NONE)) }
         assertEquals(null, db.episodes().get(id)!!.scanLevel)
+    }
+
+    /**
+     * A new download of a scanned episode (after a restore, say) needs no heavy scan when its parts still fit (the
+     * owner, 2026-12-14): the same size keeps them, "Detect" only compares and moves them, and else it scans again.
+     */
+    @Test
+    fun aNewDownloadKeepsMovesOrRescansItsParts() = runBlocking {
+        val db = container.db
+        fun show(name: String, insertion: AdSettings.Insertion) =
+            ShowEntity(feedUrl = "https://$name.example/rss", title = name, ads = AdSettings(insertion = insertion))
+        val parts =
+            listOf(
+                Segment(0, 30_000, SegmentKind.AD, SegmentSource.COMPARE),
+                Segment(60_000, 90_000, SegmentKind.SPONSOR, SegmentSource.TRANSCRIPT)
+            )
+        suspend fun scanned(showId: Long): Long {
+            val id = db.episodes().insertAll(listOf(episode(showId, 1))).single()
+            db.episodes().setDownloaded(id, 1_000, "/x/$id.mp3")
+            db.episodes().setSegments(id, parts, null, 1_000)
+            return id
+        }
+        val detect = scanned(db.shows().insert(show("d", AdSettings.Insertion.DETECT)))
+        val ask = scanned(db.shows().insert(show("a", AdSettings.Insertion.ASK)))
+
+        // The same file again: the parts stay, and nothing scans.
+        container.downloaded(detect)
+        assertEquals(AnalysisState.DONE, db.episodes().get(detect)!!.analysis)
+
+        // Another file on "Detect": only the compare runs, and the parts move.
+        db.episodes().setDownloaded(detect, 2_000, "/x/$detect.mp3")
+        container.downloaded(detect)
+        assertEquals(true, db.episodes().get(detect)!!.moveMarkers)
+        assertEquals(AnalysisState.WAITING, db.episodes().get(detect)!!.analysis)
+
+        // Another file with no compare: a full new scan at the podcast's level.
+        db.episodes().setDownloaded(ask, 2_000, "/x/$ask.mp3")
+        container.downloaded(ask)
+        assertEquals(false, db.episodes().get(ask)!!.moveMarkers)
+        assertEquals(AnalysisState.WAITING, db.episodes().get(ask)!!.analysis)
     }
 
     @Test

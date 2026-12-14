@@ -57,7 +57,8 @@ class MigrationTest {
                 db.execSQL(
                     "INSERT INTO episode (id, showId, guid, title, description, audioUrl, publishedAt, positionMs, played, " +
                         "download, downloadedBytes, analysis, analysisProgress, segments, requestWithoutAds) " +
-                        "VALUES ($e, $e, 'g$e', 'E$e', '', 'https://a/$e.mp3', 0, 0, 0, 'NONE', 0, 'NONE', 0, '[]', 0)",
+                        "VALUES ($e, $e, 'g$e', 'E$e', '', 'https://a/$e.mp3', 0, 0, 0, ${if (e == 1) "'DONE', 1234" else "'NONE', 0"}, " +
+                        "'NONE', 0, '${if (e == 1) SCANNED else "[]"}', 0)",
                 )
                 db.execSQL("INSERT INTO queue (episodeId, position) VALUES ($e, ${3 - e})")
             }
@@ -69,6 +70,8 @@ class MigrationTest {
                 (1L..3L).map { room.shows().get(it)!!.priority },
             )
             assertEquals(3, (1L..3L).count { room.episodes().get(it) != null })
+            // Version 8: found parts get the size of the download on the phone, which they were found in.
+            assertEquals(listOf(1234L, null, null), (1L..3L).map { room.episodes().get(it)!!.scannedBytes })
             // The queue keeps its order, in turn order.
             assertEquals(
                 listOf(3L to 0L, 2L to Priorities.STEP, 1L to 2 * Priorities.STEP),
@@ -80,6 +83,7 @@ class MigrationTest {
     }
 
     private companion object {
+        const val SCANNED = "[{\"startMs\":0,\"endMs\":30000,\"kind\":\"INTRO\",\"source\":\"REPEATED\"}]"
         const val NAME = "migration-test.db"
     }
 }
