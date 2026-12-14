@@ -64,6 +64,12 @@ data class AdSettings(
     /** A download is scanned: for inserted adverts, or at its scan level. */
     val scans get() = scan >= Scan.AUDIO || insertion == Insertion.DETECT
 
+    /**
+     * The settings for one episode: a scan that the user started from the episode's menu has its own level
+     * (`EpisodeEntity.scanLevel`), for that scan and for the skips of what it found. The ad insertion choice stays.
+     */
+    fun forEpisode(level: Scan?) = if (level == null) this else copy(scan = level)
+
     /** The scan makes a transcript. */
     val transcribes get() = scan >= Scan.LIGHT
 

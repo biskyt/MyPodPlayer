@@ -305,7 +305,7 @@ class PlaybackService : MediaLibraryService() {
             val episode = current ?: continue
             if (++ticks % SAVE_EVERY == 0) savePlace()
             val position = exo.currentPosition
-            val segment = Segments.skipAt(ads.skippable(episode.segments), position, skips.kinds)
+            val segment = Segments.skipAt(ads.forEpisode(episode.scanLevel).skippable(episode.segments), position, skips.kinds)
             if (segment != null && allowed.add(segment)) {
                 exo.seekTo(segment.endMs)
                 if (bleep) SkipSound.play(segment.kind)

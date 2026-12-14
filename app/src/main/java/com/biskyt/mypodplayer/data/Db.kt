@@ -115,6 +115,11 @@ data class EpisodeEntity(
     /** While a check runs: how far it is, from 0 to 1. */
     @ColumnInfo(defaultValue = "0") val analysisProgress: Float = 0f,
     val segments: List<Segment> = emptyList(),
+    /**
+     * The scan level that the user chose in the episode's menu (a light or full scan), in place of the podcast's. The
+     * scan and the skips of this episode use it ([AdSettings.forEpisode]). Null: the podcast's level.
+     */
+    val scanLevel: AdSettings.Scan? = null,
 )
 
 @Entity(tableName = "queue")
@@ -139,6 +144,7 @@ data class EpisodeState(
     val playedAt: Long?,
     val download: DownloadState,
     val segments: List<Segment>,
+    val scanLevel: AdSettings.Scan?,
 )
 
 /** What the queue and the downloads need of an episode. */
@@ -332,6 +338,13 @@ interface EpisodeDao {
     @Query("UPDATE episode SET analysis = 'WAITING', analysisNote = NULL, analysisProgress = 0 WHERE id IN (:ids)")
     suspend fun setScansWaiting(ids: List<Long>)
 
+    @Query("UPDATE episode SET scanLevel = :level WHERE id = :id")
+    suspend fun setScanLevel(id: Long, level: AdSettings.Scan?)
+
+    /** The podcast's scan level changed: its episodes follow it again, also those that the user scanned from the menu. */
+    @Query("UPDATE episode SET scanLevel = NULL WHERE showId IN (:showIds) AND scanLevel IS NOT NULL")
+    suspend fun clearScanLevels(showIds: List<Long>)
+
     /** Many downloads wait, in one write. Gives nothing: read [showIdsOf] for their shows. */
     @Query("UPDATE episode SET download = 'QUEUED', downloadedBytes = 0, filePath = NULL WHERE id IN (:ids)")
     suspend fun setDownloadsWaiting(ids: List<Long>)
@@ -342,7 +355,8 @@ interface EpisodeDao {
 
     /** The episodes that a backup keeps: with a state of their own (played, a place, deleted, found parts) or in Up next. */
     @Query(
-        "SELECT id, showId, guid, title, audioUrl, publishedAt, durationMs, played, positionMs, playedAt, download, segments " +
+        "SELECT id, showId, guid, title, audioUrl, publishedAt, durationMs, played, positionMs, playedAt, download, segments, " +
+            "scanLevel " +
             "FROM episode WHERE played = 1 OR positionMs > 0 OR download = 'REMOVED' OR segments != '[]' " +
             "OR id IN (SELECT episodeId FROM queue)",
     )
@@ -443,7 +457,7 @@ interface QueueDao {
 
 @Database(
     entities = [ShowEntity::class, EpisodeEntity::class, QueueEntry::class],
-    version = 6,
+    version = 7,
     exportSchema = true,
     autoMigrations = [
         // 2: each show's play order (newest or oldest unplayed first), from the column's default.
@@ -456,6 +470,8 @@ interface QueueDao {
         AutoMigration(from = 4, to = 5, spec = PodDatabase.To5::class),
         // 6: the queue modes go: the priority has taken their place.
         AutoMigration(from = 5, to = 6, spec = PodDatabase.To6::class),
+        // 7: the scan level that the user chose for one episode (the owner, 2026-12-14).
+        AutoMigration(from = 6, to = 7),
     ],
 )
 @TypeConverters(Converters::class)

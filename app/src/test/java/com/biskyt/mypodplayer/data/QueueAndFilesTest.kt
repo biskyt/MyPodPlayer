@@ -2,6 +2,7 @@ package com.biskyt.mypodplayer.data
 
 import androidx.test.core.app.ApplicationProvider
 import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.queue.Priorities
 import com.biskyt.mypodplayer.work.extension
 import kotlinx.coroutines.runBlocking
@@ -142,6 +143,42 @@ class QueueAndFilesTest {
         val other = db.episodes().insertAll(listOf(episode(show, 4))).single()
         container.queue.startPlaying(db.episodes().get(other)!!)
         assertEquals(listOf(other) + ids, container.queue.ids())
+    }
+
+    @Test
+    fun rebuildKeepsTheEpisodeThatPlaysAtTheTopAndUndoesMoves() = runBlocking {
+        val db = container.db
+        val a = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val b = db.shows().insert(ShowEntity(feedUrl = "https://b.example/rss", title = "B"))
+        val aIds = db.episodes().insertAll((1..3).map { episode(a, it) })
+        val bIds = db.episodes().insertAll((1..2).map { episode(b, it) })
+        // The user's own order: B's older episode first, and A's episodes out of their show's order (newest first).
+        container.queue.replaceAll(listOf(bIds[0], aIds[0], aIds[1], bIds[1], aIds[2]))
+        container.queue.startPlaying(db.episodes().get(aIds[1])!!)
+        container.queue.rebuild()
+        // The episode that plays is at the top. The rest take turns from it, each show newest first. With the same
+        // turn, the shows keep the order of their old places (B was first).
+        assertEquals(listOf(aIds[1], bIds[1], aIds[2], bIds[0], aIds[0]), container.queue.ids())
+        val turns = db.queue().items().map { it.turn }
+        assertEquals(turns.sorted(), turns)
+        assertEquals(true, turns.drop(1).all { it > turns[0] })
+    }
+
+    @Test
+    fun aScanFromTheMenuHasItsOwnLevel() = runBlocking {
+        val db = container.db
+        val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val id = db.episodes().insertAll(listOf(episode(show, 1))).single()
+        container.queue.replaceAll(listOf(id))
+        container.analyse(id, AdSettings.Scan.FULL)
+        val e = db.episodes().get(id)!!
+        assertEquals(AdSettings.Scan.FULL, e.scanLevel)
+        assertEquals(AnalysisState.WAITING, e.analysis)
+        // The backup keeps it, so that the episode's found parts still skip after a restore.
+        assertEquals(AdSettings.Scan.FULL, db.episodes().withState().single { it.id == id }.scanLevel)
+        // A new scan level for the podcast is the user's choice for every episode: "No scan" stops this one's skips too.
+        container.saveShow(show) { it.copy(ads = it.ads.copy(scan = AdSettings.Scan.NONE)) }
+        assertEquals(null, db.episodes().get(id)!!.scanLevel)
     }
 
     @Test

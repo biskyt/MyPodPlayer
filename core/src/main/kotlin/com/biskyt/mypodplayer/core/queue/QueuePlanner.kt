@@ -55,7 +55,8 @@ data class QueueItem(val episodeId: Long, val showId: Long, val turn: Long = 0)
  * An [Priorities.ALWAYS_NEXT] show's episode goes to the top, after the other "always next" episodes, and stays there
  * until it plays.
  *
- * The user's own moves stay: a moved episode takes the turn of its new neighbour, so the queue stays in turn order.
+ * The user's own moves stay: a moved episode takes the turn of its new neighbour, so the queue stays in turn order. An
+ * older download can move its show's later episodes on by one of the show's places ([insertInOrder]).
  * The functions take the part of the queue after the episode that plays now, and that episode's turn as `now`. With
  * no episode that plays, the current turn is the one before the top's.
  */
@@ -96,9 +97,11 @@ object QueuePlanner {
     }
 
     /**
-     * Adds [items] of one show, each in the show's order ([rank]: lower plays first). An item with a later episode of
-     * its show already in the queue goes just before the first such episode, with its turn. The others go in by the
-     * show's priority, in the show's order. Nothing that is in the queue moves, so the user's own order stays.
+     * Adds [items] in their shows' order ([rank]: lower plays first). Each new episode gets a new turn by its show's
+     * priority, as [insert] gives it. An older episode then takes the place of its show's first later episode, and that
+     * episode and the show's episodes after it each move on to the show's next place, in the order that they had (the
+     * owner, 2026-12-14: before, it took a later episode's turn, and a show's episodes came back to back). Each place keeps
+     * its turn, so no other show's episode moves.
      */
     fun insertInOrder(
         queue: List<QueueItem>,
@@ -110,16 +113,30 @@ object QueuePlanner {
         var current = queue
         var any = false
         for (item in items.sortedBy { rank(it.episodeId) }) {
-            if (current.any { it.episodeId == item.episodeId }) continue
-            val later = current.indexOfFirst { it.showId == item.showId && rank(it.episodeId) > rank(item.episodeId) }
-            current = if (later < 0) {
-                insert(current, item, rules, now).queue
-            } else {
-                current.toMutableList().apply { add(later, item.copy(turn = current[later].turn)) }
-            }
+            val step = insert(current, item, rules, now)
+            if (!step.added) continue
+            current = moveUp(step.queue, item.episodeId, rank)
             any = true
         }
         return Result(current, any)
+    }
+
+    /** Moves [episodeId] up its show's places, before the show's first later episode. The places keep their turns. */
+    private fun moveUp(queue: List<QueueItem>, episodeId: Long, rank: (Long) -> Int): List<QueueItem> {
+        val new = queue.single { it.episodeId == episodeId }
+        val places = queue.indices.filter { queue[it].showId == new.showId }
+        val own = places.map { queue[it] }
+        val from = own.indexOfFirst { rank(it.episodeId) > rank(episodeId) }
+        val at = own.indexOf(new)
+        if (from < 0 || from > at) return queue
+        val moved = own.toMutableList().apply { add(from, removeAt(at)) }
+        return queue.toMutableList().apply { places.forEachIndexed { i, p -> this[p] = moved[i].copy(turn = queue[p].turn) } }
+    }
+
+    /** Puts each show's episodes into the places that the show has, in the show's order. Each place keeps its turn. */
+    private fun inShowOrder(queue: List<QueueItem>, rank: (Long) -> Int): List<QueueItem> {
+        val sorted = queue.groupBy { it.showId }.mapValues { (_, own) -> own.sortedBy { rank(it.episodeId) }.iterator() }
+        return queue.map { sorted.getValue(it.showId).next().copy(turn = it.turn) }
     }
 
     /** Gives a show's episodes new turns by its priority, in their order. The other shows' episodes keep their places. */
@@ -137,9 +154,10 @@ object QueuePlanner {
     }
 
     /**
-     * Puts the queue in fair order again: each episode goes in again by its show's priority, in the order that it has.
-     * So each show keeps its own order.
+     * Builds the queue again by the shows' priorities (the owner, 2026-12-14): the user's moves are undone, and each
+     * show's episodes are in the show's own order ([rank]: lower plays first). Each episode gets a new turn from [now],
+     * the turn of the episode that plays (give the queue without it). Episodes with the same turn keep their order.
      */
-    fun tidy(queue: List<QueueItem>, rules: (Long) -> ShowRule, now: Long? = null): List<QueueItem> =
-        insertAll(emptyList(), queue, rules, now).queue
+    fun rebuild(queue: List<QueueItem>, rank: (Long) -> Int, rules: (Long) -> ShowRule, now: Long? = null): List<QueueItem> =
+        insertAll(emptyList(), inShowOrder(queue, rank), rules, now).queue
 }

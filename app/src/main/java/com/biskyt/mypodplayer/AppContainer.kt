@@ -9,6 +9,7 @@ import com.biskyt.mypodplayer.analysis.ScanModels
 import com.biskyt.mypodplayer.analysis.WhisperFiles
 import com.biskyt.mypodplayer.analysis.WhisperTranscriber
 import com.biskyt.mypodplayer.backup.AppBackup
+import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.queue.CatchUp
 import com.biskyt.mypodplayer.data.AdCheck
 import com.biskyt.mypodplayer.data.AnalysisState
@@ -148,7 +149,7 @@ class AppContainer(
     suspend fun downloaded(episodeId: Long) {
         val episode = db.episodes().get(episodeId) ?: return
         val show = db.shows().get(episode.showId) ?: return
-        if (show.ads.scans) analyse(episodeId)
+        if (show.ads.forEpisode(episode.scanLevel).scans) analyse(episodeId)
     }
 
     /** Puts every unplayed download that is not in the queue into the queue: each time the app opens. */
@@ -172,6 +173,15 @@ class AppContainer(
     }
 
     suspend fun analyse(episodeId: Long) = analyse(listOf(episodeId))
+
+    /**
+     * A scan that the user starts from the episode's menu, at [level] in place of the podcast's (the owner, 2026-12-14:
+     * always a light and a full scan). The episode keeps the level: its skips follow it too.
+     */
+    suspend fun analyse(episodeId: Long, level: AdSettings.Scan) {
+        db.episodes().setScanLevel(episodeId, level)
+        analyse(listOf(episodeId))
+    }
 
     /** Sets the scans of [episodeIds] to wait, and starts the scan worker, which scans them one after another. */
     private suspend fun analyse(episodeIds: List<Long>) {
@@ -350,7 +360,10 @@ class AppContainer(
         val before = db.withTransaction {
             db.shows().get(showId)?.also { db.shows().update(change(it)) }
         }
-        if (before != null && db.shows().get(showId)?.priority != before.priority) queue.takeNewTurns(listOf(showId))
+        val after = db.shows().get(showId)
+        if (before != null && after?.priority != before.priority) queue.takeNewTurns(listOf(showId))
+        // A new scan level is the user's choice for every episode: "No scan" stops the skips of a scan from the menu too.
+        if (before != null && after != null && after.ads.scan != before.ads.scan) db.episodes().clearScanLevels(listOf(showId))
         topUpDownloads(setOf(showId))
     }
 
@@ -359,6 +372,7 @@ class AppContainer(
         val defaults = settings.current().showDefaults
         val shows = db.shows().subscribed()
         db.withTransaction { shows.forEach { db.shows().update(defaults.applyTo(it)) } }
+        db.episodes().clearScanLevels(shows.filter { defaults.applyTo(it).ads.scan != it.ads.scan }.map { it.id })
         shows.filter { it.playOrder != defaults.playOrder }.forEach { feeds.setPlayOrder(it.id, defaults.playOrder, notify = false) }
         queue.takeNewTurns(shows.filter { it.priority != defaults.priority }.map { it.id })
         topUpDownloads()

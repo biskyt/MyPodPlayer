@@ -154,7 +154,7 @@ private fun EpisodeDetails(
             val scan = action(EpisodeAction.Role.SCAN)
             val download = action(EpisodeAction.Role.DOWNLOAD)
             when {
-                scan != null -> RoundAction(Icons.AutoMirrored.Rounded.ManageSearch, "Scan", onClick = scan.run)
+                scan != null -> RoundAction(Icons.AutoMirrored.Rounded.ManageSearch, "Light scan", onClick = scan.run)
                 download != null -> RoundAction(Icons.Rounded.Download, "Download", onClick = download.run)
             }
             action(EpisodeAction.Role.PLAYED)?.let {

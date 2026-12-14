@@ -343,7 +343,8 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             var lastStep = ""
             // The speech test and a scan take turns with the NPU and the processor.
             val outcome = c.transcriptGate.withLock {
-                c.analyzer.analyse(episode, show) { step, done ->
+                // A scan started from the episode's menu has its own level.
+                c.analyzer.analyse(episode, show.copy(ads = show.ads.forEpisode(episode.scanLevel))) { step, done ->
                     // Each save makes the lists read again: at most once a second, and always at a new step.
                     if (throttle.due(force = step != lastStep)) {
                         lastStep = step

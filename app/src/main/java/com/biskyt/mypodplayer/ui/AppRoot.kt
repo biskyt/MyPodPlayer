@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import com.biskyt.mypodplayer.AppContainer
+import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeEntity
@@ -331,23 +332,21 @@ private fun rememberEpisodeActions(
                     )
                 }
                 if (row.download == DownloadState.DONE) {
-                    add(
-                        EpisodeAction(
-                            if (row.analysis ==
-                                AnalysisState.DONE
-                            ) {
-                                "Scan again"
-                            } else {
-                                "Scan for adverts"
-                            },
-                            EpisodeAction.Role.SCAN
-                        ) {
-                            scope.launch {
-                                container.analyse(row.id)
-                                message("The scan starts when the phone is ready, for example when it charges")
+                    // Both levels, whatever the podcast's scan level (the owner, 2026-12-14). The episode keeps the
+                    // level for its skips. A light scan is the episode page's round Scan, and a full scan is in More.
+                    listOf(
+                        Triple("Light scan", AdSettings.Scan.LIGHT, EpisodeAction.Role.SCAN),
+                        Triple("Full scan", AdSettings.Scan.FULL, EpisodeAction.Role.OTHER),
+                    ).forEach { (label, level, role) ->
+                        add(
+                            EpisodeAction(label, role) {
+                                scope.launch {
+                                    container.analyse(row.id, level)
+                                    message("The scan starts when the phone is ready, for example when it charges")
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
                 add(
                     EpisodeAction(if (row.played) "Mark as not played" else "Mark as played", EpisodeAction.Role.PLAYED) {

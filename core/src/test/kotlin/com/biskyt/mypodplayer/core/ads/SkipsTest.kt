@@ -99,6 +99,18 @@ class InsertionChoiceTest {
         assertEquals(listOf(mine), AdSettings(AdSettings.Insertion.OFF, AdSettings.Scan.NONE).skippable(all + mine))
     }
 
+    /** A scan that the user started from an episode's menu skips its finds, also on a podcast with no scan. */
+    @Test
+    fun anEpisodesOwnScanLevelSkipsItsFinds() {
+        val sponsor = Segment(100_000, 160_000, SegmentKind.SPONSOR, SegmentSource.TRANSCRIPT)
+        val off = AdSettings(AdSettings.Insertion.OFF, AdSettings.Scan.NONE)
+        assertEquals(emptyList<Segment>(), off.forEpisode(null).skippable(listOf(sponsor)))
+        assertEquals(listOf(sponsor), off.forEpisode(AdSettings.Scan.LIGHT).skippable(listOf(sponsor)))
+        // The ad insertion choice stays the podcast's.
+        assertEquals(AdSettings.Insertion.OFF, off.forEpisode(AdSettings.Scan.FULL).insertion)
+        assertEquals(AdSettings.Scan.FULL, off.forEpisode(AdSettings.Scan.FULL).scan)
+    }
+
     /** The check suggests Ask or Detect, never Off: Off is the user's own choice. */
     @Test
     fun theCheckSuggestsAskOrDetect() {

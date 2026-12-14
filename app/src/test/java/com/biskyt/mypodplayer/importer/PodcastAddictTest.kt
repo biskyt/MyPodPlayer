@@ -117,8 +117,8 @@ class PodcastAddictTest {
         assertEquals(setOf("Fish 1", "Fish 2", "Menu 1"), episodes.values.filter { it.played }.map { it.title }.toSet())
         assertEquals(600_000L, episodes.getValue("Fish 3").positionMs)
         // The playlist's order: Menu 2, Fish 3, Fish 4. Menu 3 downloads too, so it goes in: its show plays newest
-        // first, so it goes before Menu 2.
+        // first, so it takes Menu 2's place, and Menu 2 the show's next place. Fish's episodes do not move.
         val queue = container.queue.ids().map { id -> episodes.values.first { it.id == id }.title }
-        assertEquals(listOf("Menu 3", "Menu 2", "Fish 3", "Fish 4"), queue)
+        assertEquals(listOf("Menu 3", "Fish 3", "Menu 2", "Fish 4"), queue)
     }
 }

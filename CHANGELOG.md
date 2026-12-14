@@ -1,9 +1,12 @@
 # Changelog
 
-## 0.1.0 (not released)
+## 1.0.0
 - Each podcast has a priority from 1 to 5: higher priorities play more often.
 - "Always next" keeps a podcast's new episodes at the top of Up next.
 - No episode waits for ever behind new episodes.
+- Rebuild Up next puts it in priority order again, with the playing episode at the top.
+- An older download no longer puts a podcast's episodes back to back.
+- Each episode's menu always offers a light scan and a full scan.
 - "Mark this and older as played" lets you start a podcast part-way through.
 - A podcast's page can mark all its episodes as played or not played.
 - A podcast's page has round action buttons and a More sheet, as an episode's page does.

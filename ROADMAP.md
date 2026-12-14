@@ -1,6 +1,6 @@
 # Roadmap
 
-## 0.1.0: the first release
+## 1.0.0: the first release
 Every feature is in the first release (the owner, 2026-12-12). Still to do before it:
 - Try each finder on real episodes on the owner's Galaxy Z Fold 6, and tune its limits.
 - Check that the phone's speech engine takes audio from a file on the Fold 6.

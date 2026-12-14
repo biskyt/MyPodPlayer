@@ -97,18 +97,54 @@ class QueuePlannerTest {
     }
 
     @Test
-    fun tidyMakesFairTurns() {
+    fun rebuildMakesFairTurns() {
         priorities = mapOf('C' to Priorities.ALWAYS_NEXT)
-        assertEquals("CCABAB", shows(QueuePlanner.tidy(build("AABBCC"), rules)))
+        assertEquals("CCABAB", shows(QueuePlanner.rebuild(build("AABBCC"), rank = { 0 }, rules = rules)))
     }
 
     @Test
-    fun anEpisodeGoesBeforeTheLaterEpisodesOfItsShowAndNothingMoves() {
+    fun rebuildUndoesTheUsersMovesAndKeepsEachShowsOrder() {
+        // A: 1, 2, 3 and B: 4, 5, in their shows' order. The user moved 3 to the top and 5 before 4.
+        var q = QueuePlanner.insertAll(
+            emptyList(),
+            listOf(1L, 2L, 3L).map { QueueItem(it, id('A')) } +
+                listOf(4L, 5L).map { QueueItem(it, id('B')) },
+            rules
+        ).queue
+        q = QueuePlanner.place(q, q.single { it.episodeId == 3L }, 0)
+        q = QueuePlanner.place(q, q.single { it.episodeId == 5L }, q.indexOfFirst { it.episodeId == 4L })
+        assertEquals(listOf(3L, 1L, 5L, 4L, 2L), q.map { it.episodeId })
+        val rebuilt = QueuePlanner.rebuild(q, rank = { it.toInt() }, rules = rules)
+        assertEquals(listOf(1L, 4L, 2L, 5L, 3L), rebuilt.map { it.episodeId })
+    }
+
+    @Test
+    fun rebuildTakesTurnsFromTheEpisodeThatPlays() {
+        // The episode that plays has turn 400: every rebuilt turn comes after it, each show's first one step on.
+        val rebuilt = QueuePlanner.rebuild(build("ABAB"), rank = { it.toInt() }, rules = rules, now = 400)
+        assertEquals(listOf(440L, 440L, 480L, 480L), rebuilt.map { it.turn })
+        assertEquals("ABAB", shows(rebuilt))
+    }
+
+    @Test
+    fun anOlderDownloadPlaysFirstAndTheShowKeepsItsSpacing() {
         val queue = listOf(QueueItem(13, 1, 40), QueueItem(20, 2, 40), QueueItem(21, 2, 80))
-        // Show 1 plays 11, 12, 13: 11 and 12 go before 13, with its turn. 14 goes in by the rule, after 21.
+        // Show 1 plays 11, 12, 13, 14. Its episodes go into its places in that order, and show 2's do not move. Each
+        // place keeps its turn, so show 1 takes turns with show 2 until show 2 has no more episodes.
         val items = listOf(12L, 11L, 14L).map { QueueItem(it, 1) }
         val result = QueuePlanner.insertInOrder(queue, items, rank = { it.toInt() }, rules = rules)
-        assertEquals(listOf(11L, 12L, 13L, 20L, 21L, 14L), result.queue.map { it.episodeId })
+        assertEquals(listOf(11L, 20L, 21L, 12L, 13L, 14L), result.queue.map { it.episodeId })
+        assertEquals(listOf(40L, 40L, 80L, 80L, 120L, 160L), result.queue.map { it.turn })
+    }
+
+    @Test
+    fun anOlderDownloadKeepsTheUsersOrderOfTheShowsOtherEpisodes() {
+        // The user put show 1's episode 3 before its episode 1. Episode 2 comes in: it takes episode 3's place, and 3
+        // and 1 each move on by one of the show's places, still in the user's order. Show 2's episode does not move.
+        val queue = listOf(QueueItem(3, 1, 40), QueueItem(20, 2, 40), QueueItem(1, 1, 80))
+        val result = QueuePlanner.insertInOrder(queue, listOf(QueueItem(2, 1)), rank = { it.toInt() }, rules = rules)
+        assertEquals(listOf(2L, 20L, 3L, 1L), result.queue.map { it.episodeId })
+        assertEquals(listOf(40L, 40L, 80L, 120L), result.queue.map { it.turn })
     }
 
     @Test

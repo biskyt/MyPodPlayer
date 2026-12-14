@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
@@ -88,6 +90,7 @@ fun QueueScreen(container: AppContainer, connection: PlayerConnection, actionsFo
     val message = LocalMessage.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var filter by rememberSaveable { mutableStateOf(QueueFilter.ALL) }
+    var rebuild by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
         LargeTopAppBar(
@@ -124,12 +127,7 @@ fun QueueScreen(container: AppContainer, connection: PlayerConnection, actionsFo
                         )
                     }
                 }) { Icon(Icons.AutoMirrored.Rounded.ManageSearch, "Scan all downloads") }
-                IconButton(onClick = {
-                    scope.launch {
-                        container.queue.tidy()
-                        message("The queue is in rotation order again")
-                    }
-                }) { Icon(Icons.Rounded.Shuffle, "Sort into rotation") }
+                IconButton(onClick = { rebuild = true }) { Icon(Icons.Rounded.Shuffle, "Rebuild Up next") }
                 if (checking) {
                     CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
                 } else {
@@ -188,6 +186,28 @@ fun QueueScreen(container: AppContainer, connection: PlayerConnection, actionsFo
                 canMove = filter == QueueFilter.ALL,
             )
         }
+    }
+    if (rebuild) {
+        AlertDialog(
+            onDismissRequest = { rebuild = false },
+            title = { Text("Rebuild Up next?") },
+            text = {
+                Text(
+                    "The app puts Up next in order by the podcasts' priorities again, with each podcast's episodes in " +
+                        "its own order. Episodes that you moved lose their places. The episode that plays now stays at the top."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    rebuild = false
+                    scope.launch {
+                        container.queue.rebuild()
+                        message("Up next is in priority order again")
+                    }
+                }) { Text("Rebuild") }
+            },
+            dismissButton = { TextButton(onClick = { rebuild = false }) { Text("Cancel") } },
+        )
     }
 }
 

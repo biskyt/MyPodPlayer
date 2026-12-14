@@ -3,6 +3,7 @@ package com.biskyt.mypodplayer.player
 import android.content.Context
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.analysis.TextLog
+import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.core.ads.SkipReport
 import com.biskyt.mypodplayer.core.ads.Transcript
@@ -137,7 +138,7 @@ class SkipRecorder(
             durationMs = e.durationMs ?: 0,
             scan = e.analysis.name.lowercase() + (e.analysisNote?.let { " ($it)" } ?: ""),
             finders =
-            finders(show) +
+            finders(show, e.scanLevel) +
                 " Skip: adverts ${onOff(
                     skips.adverts
                 )}, intros ${onOff(skips.intros)}, outros ${onOff(skips.outros)}, self promotion ${onOff(skips.promos)}.",
@@ -145,9 +146,10 @@ class SkipRecorder(
         return SkipReport.entry(time, about, move, e.segments, cues)
     }
 
-    private fun finders(show: ShowEntity?): String {
+    private fun finders(show: ShowEntity?, level: AdSettings.Scan?): String {
         val ads = show?.ads ?: return "Podcast settings: not known."
-        return "Ad insertion: ${ads.insertion.name.lowercase()}. Scan: ${ads.scan.name.lowercase()}."
+        val chosen = if (level == null) "" else " (chosen for this episode)"
+        return "Ad insertion: ${ads.insertion.name.lowercase()}. Scan: ${ads.forEpisode(level).scan.name.lowercase()}$chosen."
     }
 
     private fun onOff(on: Boolean) = if (on) "on" else "off"
