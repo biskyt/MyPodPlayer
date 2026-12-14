@@ -94,5 +94,16 @@ class EpisodePageUiTest {
         compose.waitUntil(5_000) { exists("The Greeks") }
         compose.onNodeWithText("Hide played").performClick()
         compose.waitUntil(5_000) { !exists("The Greeks") }
+        compose.waitUntil(5_000) { exists("Show played") }
+
+        // The page's actions are as on an episode's page: round buttons, and the rest in More.
+        compose.onNodeWithText("All played").performClick()
+        compose.waitUntil(5_000) { exists("Mark all as played?") }
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("More").performClick()
+        compose.waitUntil(5_000) { exists("Unsubscribe") }
+        compose.onNodeWithText("Mark all as not played").assertExists()
+        compose.onNodeWithText("Unsubscribe").performClick()
+        compose.waitUntil(5_000) { exists("Unsubscribe from History Hour?") }
     }
 }

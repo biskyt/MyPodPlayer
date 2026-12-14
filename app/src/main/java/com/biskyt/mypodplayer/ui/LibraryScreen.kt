@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.queue.Priorities
+import com.biskyt.mypodplayer.ui.theme.DIMMED_ALPHA
 
 /** The subscribed shows, as a grid of their art. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -86,7 +87,7 @@ fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> 
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             shadowElevation = if (off) 0.dp else 4.dp,
-                            modifier = if (off) Modifier.alpha(DIMMED) else Modifier,
+                            modifier = if (off) Modifier.alpha(DIMMED_ALPHA) else Modifier,
                         ) {
                             Art(show.imageUrl, 160.dp, Modifier.fillMaxWidth().aspectRatio(1f), corner = 16.dp)
                         }
@@ -137,6 +138,3 @@ fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> 
         }
     }
 }
-
-/** How strong a podcast with sync off shows in the grid. */
-private const val DIMMED = 0.38f

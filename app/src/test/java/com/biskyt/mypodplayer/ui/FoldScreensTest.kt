@@ -88,6 +88,13 @@ class FoldScreensTest {
         compose.onAllNodes(androidx.compose.ui.test.hasText("Settings"))[0].performClick()
         compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("Advert scans")).fetchSemanticsNodes().isNotEmpty() }
         shoot("folded-settings")
+        compose.onAllNodes(androidx.compose.ui.test.hasText("Podcasts"))[0].performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasText("No Such Thing As A Fish")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodes(androidx.compose.ui.test.hasText("No Such Thing As A Fish"))[0].performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("All played")).fetchSemanticsNodes().isNotEmpty() }
+        shoot("folded-podcast")
     }
 
     @Test

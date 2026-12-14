@@ -6,6 +6,7 @@
 - No episode waits for ever behind new episodes.
 - "Mark this and older as played" lets you start a podcast part-way through.
 - A podcast's page can mark all its episodes as played or not played.
+- A podcast's page has round action buttons and a More sheet, as an episode's page does.
 - A headset's next and previous buttons skip forward and back.
 - The headset's play button resumes the last episode, also after a long break.
 - Voice search plays a podcast by its name, in the car or on the phone.

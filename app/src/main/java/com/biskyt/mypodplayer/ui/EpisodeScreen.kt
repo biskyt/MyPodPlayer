@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,10 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,8 +45,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.fromHtml
@@ -63,7 +57,6 @@ import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.EpisodeRow
 import com.biskyt.mypodplayer.player.PlayerConnection
 import com.biskyt.mypodplayer.ui.theme.CARD_ALPHA
-import com.biskyt.mypodplayer.ui.theme.Glass
 import com.biskyt.mypodplayer.ui.theme.segmentColour
 import com.biskyt.mypodplayer.work.transcriptFile
 import kotlinx.coroutines.Dispatchers
@@ -123,7 +116,7 @@ private fun EpisodeDetails(
     fun action(role: EpisodeAction.Role) = actions.firstOrNull { it.role == role }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
-            Surface(shape = MaterialTheme.shapes.medium, shadowElevation = 10.dp) { Art(r.art, 104.dp, corner = 20.dp) }
+            PageArt(r.art, 104.dp)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -157,18 +150,18 @@ private fun EpisodeDetails(
             Text(playLabel(r), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp))
         }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-            action(EpisodeAction.Role.PLAY_NEXT)?.let { RoundAction(Icons.Rounded.QueuePlayNext, "Play next", it.run) }
+            action(EpisodeAction.Role.PLAY_NEXT)?.let { RoundAction(Icons.Rounded.QueuePlayNext, "Play next", onClick = it.run) }
             val scan = action(EpisodeAction.Role.SCAN)
             val download = action(EpisodeAction.Role.DOWNLOAD)
             when {
-                scan != null -> RoundAction(Icons.AutoMirrored.Rounded.ManageSearch, "Scan", scan.run)
-                download != null -> RoundAction(Icons.Rounded.Download, "Download", download.run)
+                scan != null -> RoundAction(Icons.AutoMirrored.Rounded.ManageSearch, "Scan", onClick = scan.run)
+                download != null -> RoundAction(Icons.Rounded.Download, "Download", onClick = download.run)
             }
             action(EpisodeAction.Role.PLAYED)?.let {
                 RoundAction(
                     if (r.played) Icons.Rounded.RemoveDone else Icons.Rounded.Done,
                     if (r.played) "Not played" else "Played",
-                    it.run
+                    onClick = it.run,
                 )
             }
             RoundAction(Icons.Rounded.MoreHoriz, "More") { more = true }
@@ -184,10 +177,7 @@ private fun EpisodeDetails(
         Spacer(Modifier.height(32.dp))
     }
     if (more) {
-        MoreSheet(r.title, actions.filter { it.role in IN_MORE }) {
-            more =
-                false
-        }
+        MoreSheet(r.title, actions.filter { it.role in IN_MORE }) { more = false }
     }
 }
 
@@ -202,17 +192,6 @@ private fun playLabel(r: EpisodeRow): String {
     val skipped = adverts.sumOf { it.endMs - maxOf(it.startMs, from) }
     val minutes = ((length - from - skipped) / 60_000).coerceAtLeast(1)
     return if (adverts.isEmpty()) "$verb · $minutes min" else "$verb · $minutes min without adverts"
-}
-
-/** One of the page's round actions: an icon over a short label. */
-@Composable
-private fun RowScope.RoundAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Column(Modifier.weight(1f).clickable(onClick = onClick).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Surface(shape = CircleShape, color = Glass, modifier = Modifier.size(52.dp)) {
-            Box(contentAlignment = Alignment.Center) { Icon(icon, null) }
-        }
-        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
-    }
 }
 
 /** The last scan's result as one row: what it found, in colour; a tap tells more about the scan. */
@@ -247,29 +226,6 @@ private fun ScanResult(r: EpisodeRow, about: EpisodeAction?) {
                 }
             }
         }
-    }
-}
-
-/** The actions used less often (design 4, board 7), on a sheet. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MoreSheet(title: String, actions: List<EpisodeAction>, onClose: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onClose, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-        actions.forEach { a ->
-            val delete = a.role == EpisodeAction.Role.DELETE
-            ListItem(
-                headlineContent = {
-                    Text(a.label, color = if (delete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable {
-                    onClose()
-                    a.run()
-                },
-            )
-        }
-        Spacer(Modifier.height(24.dp))
     }
 }
 

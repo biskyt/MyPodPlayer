@@ -2,33 +2,28 @@ package com.biskyt.mypodplayer.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Done
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -69,11 +64,14 @@ fun ShowScreen(
     var settings by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
     // The mark to confirm: all played (true) or all not played (false).
     var confirmMark by remember { mutableStateOf<Boolean?>(null) }
     val scope = rememberCoroutineScope()
     val s = show ?: return
+
+    // The episodes that a bulk mark changes: never the one that plays now.
+    fun toMark(played: Boolean) = episodes.count { it.played != played && it.id != playingId }
     // The company that hosts the podcast's files, from its newest audio's address and its feed's (`PodcastHost`).
     val host = produceState<String?>(null, s.id, s.feedUrl, episodes.size) {
         value = PodcastHost.name(container.db.episodes().newestAudio(s.id), s.feedUrl)
@@ -83,29 +81,11 @@ fun ShowScreen(
             colors = clearBarColors(),
             title = { Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-            actions = {
-                IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Tune, "Podcast Settings") }
-                Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        listOf(true, false).forEach { played ->
-                            DropdownMenuItem(
-                                text = { Text(if (played) "Mark all as played" else "Mark all as not played") },
-                                enabled = episodes.any { it.played != played && it.id != playingId },
-                                onClick = {
-                                    menu = false
-                                    confirmMark = played
-                                },
-                            )
-                        }
-                    }
-                }
-            },
         )
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
             item {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
-                    Art(s.imageUrl, 128.dp, corner = 20.dp)
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Bottom) {
+                    PageArt(s.imageUrl, 128.dp)
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
                         Text(s.title, style = MaterialTheme.typography.titleLarge)
@@ -140,19 +120,17 @@ fun ShowScreen(
                 )
             }
             item {
-                Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { settings = true }) { Text("Podcast Settings") }
-                    OutlinedButton(onClick = { confirmRemove = true }) { Text("Unsubscribe") }
+                // The page's actions, as on an episode's page: the ones used most as round buttons, the rest in More.
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 16.dp)) {
+                    RoundAction(Icons.Rounded.Tune, "Settings") { settings = true }
+                    RoundAction(Icons.Rounded.Done, "All played", enabled = toMark(true) > 0) { confirmMark = true }
+                    RoundAction(
+                        if (hidePlayed) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                        if (hidePlayed) "Show played" else "Hide played",
+                        on = hidePlayed,
+                    ) { scope.launch { container.settings.update { it.copy(hidePlayed = !it.hidePlayed) } } }
+                    RoundAction(Icons.Rounded.MoreHoriz, "More") { more = true }
                 }
-            }
-            item {
-                FilterChip(
-                    selected = hidePlayed,
-                    onClick = { scope.launch { container.settings.update { it.copy(hidePlayed = !hidePlayed) } } },
-                    label = { Text("Hide played") },
-                    leadingIcon = if (hidePlayed) ({ Icon(Icons.Rounded.Check, null, Modifier.size(18.dp)) }) else null,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
             }
             // The list follows the show's order: oldest first when catching up.
             val shown = if (hidePlayed) episodes.filterNot { it.played } else episodes
@@ -169,8 +147,17 @@ fun ShowScreen(
         }
     }
     if (settings) ShowSettingsSheet(container, s, host) { settings = false }
+    if (more) {
+        MoreSheet(
+            s.title,
+            listOfNotNull(
+                EpisodeAction("Mark all as not played") { confirmMark = false }.takeIf { toMark(false) > 0 },
+                EpisodeAction("Unsubscribe", EpisodeAction.Role.DELETE) { confirmRemove = true },
+            ),
+        ) { more = false }
+    }
     confirmMark?.let { played ->
-        val marked = episodes.count { it.played != played && it.id != playingId }
+        val marked = toMark(played)
         AlertDialog(
             onDismissRequest = { confirmMark = null },
             title = { Text(if (played) "Mark all as played?" else "Mark all as not played?") },
@@ -185,7 +172,7 @@ fun ShowScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = marked > 0, onClick = {
                     confirmMark = null
                     scope.launch { container.markShowPlayed(showId, played, except = playingId) }
                 }) { Text("Mark") }

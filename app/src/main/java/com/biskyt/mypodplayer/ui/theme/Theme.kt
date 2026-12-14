@@ -27,6 +27,9 @@ val Glass = Color.White.copy(alpha = 0.1f)
 /** How strong a card is over the show's colours: nearly solid, so that its text stays easy to read. */
 const val CARD_ALPHA = 0.92f
 
+/** The opacity of an item that is off or cannot be used now. */
+const val DIMMED_ALPHA = 0.38f
+
 /**
  * The app's one look (design 4, the owner, 2026-12-12): a dark green-grey ground, light text and a mint accent. The
  * show's own colours come from its art, behind the screens ([com.biskyt.mypodplayer.ui.Ambient]).
