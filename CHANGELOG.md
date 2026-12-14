@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.10
+- An episode's page has a podcast button at the top that opens its podcast.
+- A tap on the podcast's name or art there also opens the podcast.
+- The import from Podcast Addict is gone. Import an OPML file instead.
+
 ## 1.0.9
 - Settings › About lists the open-source parts of the app, with their licences.
 

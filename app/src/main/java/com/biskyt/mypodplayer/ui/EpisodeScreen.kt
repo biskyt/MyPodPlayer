@@ -19,11 +19,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.RemoveDone
 import androidx.compose.material3.Button
@@ -102,6 +104,10 @@ fun EpisodeScreen(
                 colors = clearBarColors(),
                 title = { Text(r?.showTitle.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
+                // The owner, 2026-12-14: one tap from an episode to its podcast (its details and settings).
+                actions = {
+                    if (r != null) IconButton(onClick = { onShow(r.showId) }) { Icon(Icons.Rounded.Podcasts, OPEN_PODCAST) }
+                },
             )
             if (r != null) EpisodeDetails(r, episode?.description.orEmpty(), connection, actionsFor(r), onShow, skipsAdverts)
         }
@@ -123,18 +129,33 @@ private fun EpisodeDetails(
     skipsAdverts: Boolean,
 ) {
     var more by remember { mutableStateOf(false) }
+    val openPodcast = { onShow(r.showId) }
     fun action(role: EpisodeAction.Role) = actions.firstOrNull { it.role == role }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
-            PageArt(r.art, 104.dp)
+            PageArt(r.art, 104.dp, label = OPEN_PODCAST, onClick = openPodcast)
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    r.showTitle,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { onShow(r.showId) },
-                )
+                // The podcast's name, with an arrow: it opens the podcast's page.
+                Row(
+                    Modifier.clickable(onClickLabel = OPEN_PODCAST, onClick = openPodcast).padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        r.showTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Text(r.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 4.dp))
                 Text(
                     details(r, full = true),
@@ -271,3 +292,6 @@ private val HEADING = PaddingValues(top = 24.dp, bottom = 8.dp)
 
 /** The menu's entries that are not the page's own buttons: they go in More. */
 private val IN_MORE = setOf(EpisodeAction.Role.OTHER, EpisodeAction.Role.SHOW, EpisodeAction.Role.DELETE)
+
+/** The label of the controls that open the episode's podcast. */
+const val OPEN_PODCAST = "Open the podcast"

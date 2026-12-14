@@ -22,8 +22,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -31,10 +33,20 @@ import androidx.compose.ui.unit.dp
 import com.biskyt.mypodplayer.ui.theme.DIMMED_ALPHA
 import com.biskyt.mypodplayer.ui.theme.Glass
 
-/** The art at the top of a page (the episode and podcast pages), with a shadow. */
+/**
+ * The art at the top of a page (the episode and podcast pages), with a shadow. With [onClick], a tap does it, and a
+ * screen reader reads the art as a button named [label].
+ */
 @Composable
-fun PageArt(url: String?, size: Dp) {
-    Surface(shape = RoundedCornerShape(ART_CORNER), shadowElevation = 10.dp) { Art(url, size, corner = ART_CORNER) }
+fun PageArt(url: String?, size: Dp, label: String? = null, onClick: (() -> Unit)? = null) {
+    val shape = RoundedCornerShape(ART_CORNER)
+    val tap = if (onClick == null) {
+        Modifier
+    } else {
+        // Clipped first, so that the press shows only on the rounded art.
+        Modifier.clip(shape).clickable(onClick = onClick).semantics { label?.let { contentDescription = it } }
+    }
+    Surface(shape = shape, shadowElevation = 10.dp, modifier = tap) { Art(url, size, corner = ART_CORNER) }
 }
 
 private val ART_CORNER = 20.dp

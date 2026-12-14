@@ -28,7 +28,7 @@ A PLAYER FOR EVERY DAY
 
 YOUR PODCASTS, YOUR WAY
 • Search for podcasts and see the top podcasts in your country.
-• Import your podcasts from an OPML file or a Podcast Addict backup.
+• Import your podcasts from another app with an OPML file.
 • Use your own paid ad-free feed for a podcast.
 • Back up your podcasts, your places and the parts that the app found. After a restore, an episode keeps its parts when its file is the same, with no new scan.
 

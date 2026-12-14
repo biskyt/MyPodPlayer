@@ -64,7 +64,7 @@ fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> 
                 Icon(Icons.Rounded.LibraryMusic, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
                 Text("No podcasts yet", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
                 Text(
-                    "Search for podcasts. Or import your podcasts from Podcast Addict in Settings.",
+                    "Search for podcasts. Or import an OPML file from another podcast app in Settings.",
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
