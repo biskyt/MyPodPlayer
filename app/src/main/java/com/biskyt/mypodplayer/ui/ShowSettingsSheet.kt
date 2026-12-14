@@ -295,9 +295,9 @@ private fun SkipChoices(own: SkipOverrides, onChange: ((SkipOverrides) -> SkipOv
     SkipChoice("Self promotion", own.promos) { v -> onChange { it.copy(promos = v) } }
 }
 
-/** One of a show's own skip choices: as in Settings › Skip (null), skip (true) or do not skip (false). */
+/** One of a show's own skip choices: the app default in Settings › Skip (null), skip (true) or do not skip (false). */
 @Composable
 private fun SkipChoice(title: String, value: Boolean?, onChange: (Boolean?) -> Unit) {
     Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 20.dp, top = 8.dp))
-    ChoiceRow(listOf(null to "As in Settings", true to "Skip", false to "Do not skip"), value, onChange)
+    ChoiceRow(listOf(null to "App default", true to "Skip", false to "Do not skip"), value, onChange)
 }
