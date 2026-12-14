@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.6
+- A podcast's skip choices say "App default" in place of "As in Settings".
+
 ## 1.0.5
 - The player skips every found advert, also after a podcast's settings change.
 - Each podcast can turn each kind of skip on or off for itself.
