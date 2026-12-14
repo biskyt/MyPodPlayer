@@ -53,7 +53,7 @@ class AppContainer(
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val settings = SettingsRepository(context)
     val jobs = Jobs(context)
-    val queue = QueueRepository(db) { LastPlayed.get(context) }
+    val queue = QueueRepository(db) { LastPlayed.get(context) }.also { it.onAdded = { ids -> downloadIntoUpNext(ids) } }
 
     /** Each speech model's files on the phone. The app chooses the model itself ([speechModel]). */
     val speechFiles = SpeechModel.entries.associateWith { WhisperFiles(context, it) }
@@ -100,11 +100,14 @@ class AppContainer(
     }
 
     /** Downloads episodes. Each goes into the queue as its download starts: the queue is the app's one list. */
-    suspend fun download(episodeIds: List<Long>) {
+    suspend fun download(episodeIds: List<Long>) = download(episodeIds, intoUpNext = true)
+
+    /** [intoUpNext] false: the episodes are in Up next already, and the show's other downloads stay where they are. */
+    private suspend fun download(episodeIds: List<Long>, intoUpNext: Boolean) {
         val wifi = settings.current().wifiOnly
         if (episodeIds.isEmpty()) return
         db.episodes().setDownloadsWaiting(episodeIds)
-        queue.addDownloads(db.episodes().showIdsOf(episodeIds))
+        if (intoUpNext) queue.addDownloads(db.episodes().showIdsOf(episodeIds))
         jobs.download(episodeIds, wifi)
     }
 
@@ -120,9 +123,9 @@ class AppContainer(
     }
 
     /**
-     * Keeps the next unplayed episodes of each show that downloads by itself on the phone, up to its "Downloads to
-     * keep": the episodes in the queue first, then the others in the show's order. Gives [showIds] to top up only those
-     * shows, or null for all.
+     * Keeps the next unplayed episodes of each show with sync on on the phone: every one in Up next (the owner,
+     * 2026-12-14: nothing in Up next streams), then the others in the show's order, up to its "Episodes to keep" in all.
+     * Gives [showIds] to top up only those shows, or null for all.
      */
     suspend fun topUpDownloads(showIds: Set<Long>? = null) {
         val shows = db.shows().subscribed().filter { it.autoDownload && (showIds == null || it.id in showIds) }
@@ -150,6 +153,22 @@ class AppContainer(
         val episode = db.episodes().get(episodeId) ?: return
         val show = db.shows().get(episode.showId) ?: return
         if (show.ads.forEpisode(episode.scanLevel).scans) analyse(episodeId)
+    }
+
+    /**
+     * Starts the download of each of [episodeIds] that has none: they went into Up next, where nothing streams (the
+     * owner, 2026-12-14). The queue calls this for every way in ([QueueRepository.onAdded]).
+     */
+    suspend fun downloadIntoUpNext(episodeIds: List<Long>) =
+        download(db.episodes().getAll(episodeIds).filter { it.download !in IN_QUEUE }.map { it.id }, intoUpNext = false)
+
+    /**
+     * A repair for older data, when the app opens: Up next's episodes that have no download start one. A download that
+     * the user deleted (REMOVED) stays deleted.
+     */
+    suspend fun downloadUpNext() {
+        val now = System.currentTimeMillis()
+        download(db.queue().withoutDownload().filter { it.wantsDownload(now) }.map { it.id })
     }
 
     /** Puts every unplayed download that is not in the queue into the queue: each time the app opens. */

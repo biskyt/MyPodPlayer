@@ -31,7 +31,9 @@ class CarLibraryTest {
         )
         val (b1, b2, a1) = c.db.episodes().insertAll(listOf(episode(b, "b1", 1), episode(b, "b2", 2), episode(a, "a1", 3)))
         c.db.episodes().insertAll(listOf(episode(a, "a0", 0, played = true)))
-        c.db.queue().replaceIds(listOf(a1, b1))
+        // b2 is in Up next and still downloads: the car leaves it out, as nothing in Up next streams.
+        listOf(a1, b1).forEach { c.db.episodes().setDownloaded(it, 1, "/x/$it.mp3") }
+        c.db.queue().replaceIds(listOf(b2, a1, b1))
         val library = CarLibrary(c)
 
         assertEquals(listOf("Up next", "Podcasts"), library.children(CarLibrary.ROOT).map { it.mediaMetadata.title.toString() })
@@ -43,7 +45,8 @@ class CarLibraryTest {
         assertEquals(listOf("Apple Hour", "Bread Talk"), podcasts.map { it.mediaMetadata.title.toString() })
         // A podcast's episodes: unplayed, newest first.
         assertEquals(listOf("a1"), library.children(podcasts.first().mediaId).map { it.mediaMetadata.title.toString() })
-        assertEquals(listOf(b2.toString(), b1.toString()), library.children("${CarLibrary.SHOW}$b").map { it.mediaId })
+        // b2 is in Up next and still downloads, so it cannot play yet: the podcast's list leaves it out.
+        assertEquals(listOf(b1.toString()), library.children("${CarLibrary.SHOW}$b").map { it.mediaId })
         assertEquals("b2", library.item(b2.toString())!!.mediaMetadata.title.toString())
 
         // Voice search: no words plays Up next; a podcast's name its episode in Up next, else its newest unplayed.

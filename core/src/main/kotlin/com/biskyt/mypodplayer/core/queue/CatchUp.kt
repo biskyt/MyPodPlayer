@@ -35,15 +35,16 @@ object CatchUp {
     fun newest(episodes: List<CatchUpEpisode>): Long? = episodes.filterNot { it.played }.maxWithOrNull(byDate)?.id
 
     /**
-     * The unplayed episodes of a show to keep on the phone, [keep] at most: those in the queue first, in the queue's
-     * order, then the others in the show's [order].
+     * The unplayed episodes of a show to keep on the phone: the first [keep] of those in the queue (in the queue's
+     * order) and then the others (in the show's [order]), and every other one in the queue too (the owner, 2026-12-14:
+     * everything in Up next is downloaded).
      */
     fun ready(episodes: List<CatchUpEpisode>, queue: List<Long>, order: PlayOrder, keep: Int): List<Long> {
         val unplayed = episodes.filterNot { it.played }
         val place = queue.withIndex().associate { (i, id) -> id to i }
         val queued = unplayed.filter { it.id in place }.sortedBy { place.getValue(it.id) }
         val rest = inOrder(unplayed.filter { it.id !in place }, order)
-        return (queued + rest).take(keep).map { it.id }
+        return ((queued + rest).take(keep) + queued).distinct().map { it.id }
     }
 
     /** A show's unplayed episodes in its [order]: oldest first or newest first. */

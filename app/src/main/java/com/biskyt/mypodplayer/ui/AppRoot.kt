@@ -93,6 +93,8 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
     val playerBeside = playerBeside(twoPanes, nav.tab, nav.showId, playingId)
 
     val message: (String) -> Unit = { text -> scope.launch { snackbar.showSnackbar(text) } }
+    // Nothing in Up next streams (the owner, 2026-12-14): the player refuses an episode there that still downloads.
+    LaunchedEffect(Unit) { PlaybackEvents.notDownloaded.collect { message(NOT_DOWNLOADED_YET) } }
     LaunchedEffect(Unit) {
         PlaybackEvents.skipped.collect { skip ->
             val result = snackbar.showSnackbar(
@@ -333,7 +335,7 @@ private fun rememberEpisodeActions(
                 }
                 if (row.download == DownloadState.DONE) {
                     // Both levels, whatever the podcast's scan level (the owner, 2026-12-14). The episode keeps the
-                    // level for its skips. A light scan is the episode page's round Scan, and a full scan is in More.
+                    // level for its skips. A light scan is the episode page's round "Scan for ads", and a full scan is in More.
                     listOf(
                         Triple("Scan for ads: light", AdSettings.Scan.LIGHT, EpisodeAction.Role.SCAN),
                         Triple("Scan for ads: full", AdSettings.Scan.FULL, EpisodeAction.Role.OTHER),

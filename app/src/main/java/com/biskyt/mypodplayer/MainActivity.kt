@@ -29,11 +29,12 @@ class MainActivity : ComponentActivity() {
         askForNotifications()
         // Once: a turn of the phone or an open of the Fold makes the screen again with the same intent.
         if (savedInstanceState == null) playSearch(intent)
-        // A repair for data from before the one list: each download is in the queue. Only when the app opens, not
-        // each time WorkManager starts the app's process for a download or a scan.
+        // Repairs for older data, only when the app opens, not each time WorkManager starts the app's process: each
+        // download is in Up next, and each episode in Up next downloads (1.0.1, the owner: nothing in Up next streams).
         if (savedInstanceState == null) {
             container.scope.launch {
                 container.queueAllDownloads()
+                container.downloadUpNext()
                 container.removeOldModels()
                 container.removeLeftovers()
             }

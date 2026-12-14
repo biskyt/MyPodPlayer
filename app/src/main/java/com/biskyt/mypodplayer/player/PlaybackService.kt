@@ -55,6 +55,10 @@ data class Skipped(val episodeId: Long, val segment: Segment, val fromMs: Long)
 object PlaybackEvents {
     internal val skips = MutableSharedFlow<Skipped>(extraBufferCapacity = 4)
     val skipped: SharedFlow<Skipped> = skips
+
+    /** An episode in Up next that the player refused to stream, as its download is not done (its id). */
+    internal val refused = MutableSharedFlow<Long>(extraBufferCapacity = 4)
+    val notDownloaded: SharedFlow<Long> = refused
 }
 
 /** The episode's id, which is the media item's id. */
@@ -266,8 +270,11 @@ class PlaybackService : MediaLibraryService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
-            val id = LastPlayed.get(this@PlaybackService) ?: container.queue.ids().firstOrNull()
-            id?.let { itemFor(container, it) } ?: nothing()
+            // The last one played, unless it cannot play now (in Up next, with its download not done): then Up next's
+            // first download.
+            LastPlayed.get(this@PlaybackService)?.let { itemFor(container, it) }
+                ?: container.queue.readyIds().firstOrNull()?.let { itemFor(container, it) }
+                ?: nothing()
         }
     }
 
@@ -375,8 +382,16 @@ class PlaybackService : MediaLibraryService() {
             .setArtworkUri((episode.imageUrl ?: show?.imageUrl)?.toUri())
             .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
 
-        /** The item for an episode, from its file when downloaded, else its address, and the place to start. */
+        /**
+         * The item for an episode, from its file when downloaded, else its address (a preview from its podcast's page),
+         * and the place to start. Nothing in Up next streams (the owner, 2026-12-14): an episode there whose download
+         * is not done gives no item, from any screen, the car, a headset or a resume.
+         */
         suspend fun itemFor(c: AppContainer, episodeId: Long): MediaSession.MediaItemsWithStartPosition? {
+            if (c.queue.waitsForDownload(episodeId)) {
+                PlaybackEvents.refused.tryEmit(episodeId)
+                return null
+            }
             val episode = c.db.episodes().get(episodeId) ?: return null
             val show = c.db.shows().get(episode.showId)
             val file = episode.filePath?.let(::File)?.takeIf { episode.download == DownloadState.DONE && it.exists() }
