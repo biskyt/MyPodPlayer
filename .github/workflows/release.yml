@@ -5,11 +5,14 @@ name: Release
 # The pull request's CI ran the checks and tests on the same code: this workflow only builds the APK.
 # The APK is signed with the owner's key (the secrets RELEASE_KEYSTORE_2_BASE64 and RELEASE_KEYSTORE_2_PASSWORD, since
 # 1.0.7), so each one installs over the one before. With no key, the workflow stops: it never releases with another key.
+# Then the app bundle (.aab), signed with the same key, goes to Google Play's closed testing track (since 1.0.9), when
+# the PLAY_SERVICE_ACCOUNT_JSON secret is set. If only that upload fails, start the Play upload workflow (play-upload.yml).
 on:
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: release
@@ -18,6 +21,8 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      HAS_PLAY_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
     steps:
       - name: Only from main
         if: github.ref != 'refs/heads/main'
@@ -90,8 +95,8 @@ jobs:
             echo "MYPODPLAYER_KEY_ALIAS=$aliases"
           } >> "$GITHUB_ENV"
 
-      - name: Build the APK
-        run: ./gradlew :app:assembleRelease
+      - name: Build the APK and the app bundle
+        run: ./gradlew :app:assembleRelease :app:bundleRelease
 
       # The certificate that signed the APK (no secrets). Its SHA-256 stays the same from release to release. The APK has
       # only v2 and v3 signatures (minSdk 26), which apksigner reads and keytool does not.
@@ -113,8 +118,37 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           # The notes are the version's own section of CHANGELOG.md.
-          awk -v v="## $VERSION" '$0 == v {f = 1; next} /^## / {if (f) exit} f' CHANGELOG.md > notes.md
-          test -s notes.md
+          .github/scripts/release-notes.sh "$VERSION" > notes.md
           cp app/build/outputs/apk/release/app-release.apk "MyPodPlayer-$VERSION.apk"
           gh release create "v$VERSION" "MyPodPlayer-$VERSION.apk" --target "$GITHUB_SHA" \
             --title "MyPodPlayer $VERSION" --notes-file notes.md
+
+      # The bundle and R8's mapping, kept 90 days: the Play upload workflow sends them again if Play's upload fails.
+      - name: Keep the app bundle
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p play
+          cp app/build/outputs/bundle/release/app-release.aab "play/MyPodPlayer-$VERSION.aab"
+          cp app/build/outputs/mapping/release/mapping.txt play/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyPodPlayer-${{ steps.version.outputs.version }}-play-bundle
+          path: |
+            play/*.aab
+            play/mapping.txt
+          retention-days: 90
+
+      # After the GitHub release, so that a problem at Play does not stop it. Skipped without the service account secret.
+      # Play takes only a draft release until the app is published, so each release is a draft by default: send it to
+      # testers from Play Console. Once the app is on Play, set the repository variable PLAY_RELEASE_STATUS to
+      # "completed", and each release then goes to testers after Play's review.
+      - name: Upload to Google Play (closed testing)
+        if: env.HAS_PLAY_ACCOUNT == 'true'
+        uses: ./.github/actions/play-upload
+        with:
+          service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          version: ${{ steps.version.outputs.version }}
+          status: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}
+          notes-language: ${{ vars.PLAY_NOTES_LANGUAGE || 'en-GB' }}

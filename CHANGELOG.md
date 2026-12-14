@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.9
+- Settings › About lists the open-source parts of the app, with their licences.
+
 ## 1.0.8
 - A swipe no longer takes an episode out of Up next.
 - To delete an episode, use Delete in its menu.
