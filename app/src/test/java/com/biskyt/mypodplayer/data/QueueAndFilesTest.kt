@@ -191,6 +191,43 @@ class QueueAndFilesTest {
     }
 
     @Test
+    fun rebuildPutsAnotherShowBetweenAHighPrioritysEpisodes() = runBlocking {
+        val db = container.db
+        // As in the owner's Up next (2026-12-14): Romesh at priority 2 has more turns than Fish at priority 3.
+        val r = db.shows().insert(ShowEntity(feedUrl = "https://r.example/rss", title = "R", priority = 2))
+        val f = db.shows().insert(ShowEntity(feedUrl = "https://f.example/rss", title = "F", priority = 3))
+        val rIds = db.episodes().insertAll((1..4).map { episode(r, it) })
+        val fIds = db.episodes().insertAll((1..2).map { episode(f, it) })
+        container.queue.replaceAll(rIds + fIds)
+        container.queue.rebuild()
+        val shows = container.queue.ids().map { id -> if (id in rIds) 'R' else 'F' }.joinToString("")
+        // R plays more often, but never twice in a row while F has an episode left.
+        assertEquals("RFRFRR", shows)
+    }
+
+    @Test
+    fun theUsersOwnOrderStaysAndARemovalDoesNotLeaveAShowTwiceInARow() = runBlocking {
+        val db = container.db
+        val a = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val b = db.shows().insert(ShowEntity(feedUrl = "https://b.example/rss", title = "B"))
+        val (a1, a2) = db.episodes().insertAll((1..2).map { episode(a, it) })
+        val (b1, b2) = db.episodes().insertAll((1..2).map { episode(b, it) })
+        container.queue.replaceAll(listOf(a1, b1, a2, b2))
+        container.queue.startPlaying(db.episodes().get(a1)!!)
+        // The user wants A 2 next. A new episode of B goes in by the rules, and A 2 stays next.
+        container.queue.playNext(db.episodes().get(a2)!!)
+        assertEquals(listOf(a1, a2, b1, b2), container.queue.ids())
+        val b3 = db.episodes().insertAll(listOf(episode(b, 3))).single()
+        container.queue.addByRule(db.episodes().get(b3)!!)
+        assertEquals(listOf(a1, a2), container.queue.ids().take(2))
+        // A removal that leaves two of one show together puts another show's episode between them.
+        container.queue.replaceAll(listOf(a1, b1, a2, b2))
+        container.queue.stoppedPlaying()
+        container.queue.remove(b1)
+        assertEquals(listOf(a1, b2, a2), container.queue.ids())
+    }
+
+    @Test
     fun aScanFromTheMenuHasItsOwnLevel() = runBlocking {
         val db = container.db
         val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))

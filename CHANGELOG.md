@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3
+- No podcast plays twice in a row while others have episodes in Up next.
+- Going back 3 seconds after a pause is on by default.
+
 ## 1.0.2
 - Playback can go back 3 seconds after each pause.
 - Turn it on in Settings › Playback.

@@ -148,6 +148,29 @@ class QueuePlannerTest {
     }
 
     @Test
+    fun noShowPlaysTwiceInARowWhileOthersHaveEpisodes() {
+        // H (priority 1) has four turns before the three priority 5 shows have one each. Spread, each of them comes
+        // between two of H's, and they take turns. H's last one is next to nothing of its own.
+        priorities = mapOf('H' to 1, 'A' to 5, 'B' to 5, 'C' to 5)
+        val q = build("HHHHABC")
+        assertEquals("HHHHABC", shows(q))
+        val spread = QueuePlanner.spread(q, rules)
+        assertEquals("HAHBHCH", shows(spread))
+        // Still in turn order, and nothing moved down more than its own show's episodes let it.
+        assertEquals(spread.map { it.turn }.sorted(), spread.map { it.turn })
+        // "Always next" episodes can be next to each other. The episode that plays (start) stays where it is.
+        priorities = mapOf('N' to Priorities.ALWAYS_NEXT)
+        assertEquals("NNA", shows(QueuePlanner.spread(build("NNA"), rules)))
+        val aab = listOf(QueueItem(1, id('A'), 40), QueueItem(2, id('A'), 40), QueueItem(3, id('B'), 40))
+        assertEquals("ABA", shows(QueuePlanner.spread(aab, rules)))
+        // From the episode that plays at 1, only what comes after it can move: A 2 and B 3 are already apart.
+        assertEquals("AAB", shows(QueuePlanner.spread(aab, rules, start = 1)))
+        // With [only], a pair that the change did not touch stays: the user put A 1 and A 2 together.
+        assertEquals("AAB", shows(QueuePlanner.spread(aab, rules, only = setOf(3L))))
+        assertEquals("ABA", shows(QueuePlanner.spread(aab, rules, only = setOf(2L))))
+    }
+
+    @Test
     fun aBatchOfOneShowTakesTurnsWithTheOthers() {
         // A show with nothing queued gets its downloads together, newest first: they take turns with B's episodes.
         val items = listOf(103L, 102L, 101L).map { QueueItem(it, id('A')) }

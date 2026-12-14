@@ -108,7 +108,7 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
             var queue = db.queue().items()
             // The player's episode stays where it is (also when it is paused after the app's process ended).
             val skip = queue.map { it.episodeId }.toSet() + listOfNotNull(playingId())
-            var changed = false
+            val changedShows = mutableSetOf<Long>()
             for (show in shows) {
                 val briefs = episodes[show.id].orEmpty()
                 val downloaded = briefs.filter { it.download in IN_QUEUE }.map { it.id }.toSet()
@@ -125,9 +125,11 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
                         now = now,
                     ).also { added = it.added }.queue
                 }
-                changed = changed || added
+                if (added) changedShows += show.id
             }
-            if (changed) db.queue().replace(queue)
+            // An older download can move its show's later episodes: they count as changed too.
+            val changed = queue.filter { it.showId in changedShows }.map { it.episodeId }.toSet()
+            if (changed.isNotEmpty()) db.queue().replace(spread(queue, rules, changed))
         }
     }
 
@@ -135,11 +137,33 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
     private suspend fun insert(items: List<QueueItem>) {
         if (items.isEmpty()) return
         val rules = rules()
-        // No write when nothing was added: each write makes the lists read the queue again.
+        // When nothing was added, nothing changes: no write (each write makes the lists read the queue again), and no
+        // spread of an order that the user made.
         edit { q ->
-            afterPlaying(q) { rest, now -> QueuePlanner.insertAll(rest, items, rules, now).let { if (it.added) it.queue else rest } }
+            var added = false
+            val queue = afterPlaying(q) { rest, now -> QueuePlanner.insertAll(rest, items, rules, now).also { added = it.added }.queue }
+            if (added) spread(queue, rules, items.map { it.episodeId }.toSet()) else q
         }
     }
+
+    /** Where the episode that plays is in [queue], or -1. */
+    private fun playingAt(queue: List<QueueItem>) = playingId()?.let { playing -> queue.indexOfFirst { it.episodeId == playing } } ?: -1
+
+    /**
+     * No show twice in a row after the episode that plays, while another show has an episode ([QueuePlanner.spread]).
+     * The rules' changes use it, next to the episodes that they added or moved ([changed]; null: everywhere). The user's
+     * own moves do not: Play next, Move to the end and a drag stay as the user put them.
+     */
+    private fun spread(queue: List<QueueItem>, rules: (Long) -> ShowRule, changed: Set<Long>?) =
+        QueuePlanner.spread(queue, rules, playingAt(queue).coerceAtLeast(0), changed)
+
+    /** A change by the rules: [change] after the episode that plays ([afterPlaying]), then [spread] next to [changed]. */
+    private fun byRules(
+        queue: List<QueueItem>,
+        rules: (Long) -> ShowRule,
+        changed: Set<Long>,
+        change: (rest: List<QueueItem>, now: Long?) -> List<QueueItem>,
+    ) = spread(afterPlaying(queue, change), rules, changed)
 
     /**
      * Applies [change] to the part of [queue] after the episode that plays, and keeps the part up to it as it is. The
@@ -148,7 +172,7 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
      */
     private fun afterPlaying(queue: List<QueueItem>, change: (rest: List<QueueItem>, now: Long?) -> List<QueueItem>): List<QueueItem> {
         // After a restart, the paused episode is the last one played: it keeps its place, and its turn is the current one.
-        val at = playingId()?.let { playing -> queue.indexOfFirst { it.episodeId == playing } } ?: -1
+        val at = playingAt(queue)
         return queue.take(at + 1) + change(queue.drop(at + 1), queue.getOrNull(at)?.turn)
     }
 
@@ -182,7 +206,7 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
         if (playsInUpNext(episode.id)) return
         val rules = rules()
         edit { q ->
-            afterPlaying(q.filterNot { it.episodeId == episode.id }) { rest, now ->
+            byRules(q.filterNot { it.episodeId == episode.id }, rules, setOf(episode.id)) { rest, now ->
                 QueuePlanner.insert(rest, QueueItem(episode.id, episode.showId), rules, now).queue
             }
         }
@@ -190,9 +214,7 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
 
     suspend fun remove(episodeId: Long) = removeAll(listOf(episodeId))
 
-    suspend fun removeAll(episodeIds: Collection<Long>) = episodeIds.toSet().let { ids ->
-        edit { q -> q.filterNot { it.episodeId in ids } }
-    }
+    suspend fun removeAll(episodeIds: Collection<Long>) = removeWhere { it.episodeId in episodeIds.toSet() }
 
     /**
      * The shows' episodes take new turns by their priorities, in their order, after a change of priority. The other
@@ -202,11 +224,25 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
         if (showIds.isEmpty()) return
         val rules = rules()
         edit { q ->
-            afterPlaying(q) { rest, now -> showIds.fold(rest) { acc, show -> QueuePlanner.retake(acc, show, rules, now) } }
+            val changed = q.filter { it.showId in showIds }.map { it.episodeId }.toSet()
+            byRules(q, rules, changed) { rest, now -> showIds.fold(rest) { acc, show -> QueuePlanner.retake(acc, show, rules, now) } }
         }
     }
 
-    suspend fun removeShow(showId: Long) = edit { q -> q.filterNot { it.showId == showId } }
+    suspend fun removeShow(showId: Long) = removeWhere { it.showId == showId }
+
+    /**
+     * Takes episodes out. Two episodes that become neighbours can be of one show: the one after a gap counts as
+     * changed, so [spread] can put another show's episode between them.
+     */
+    private suspend fun removeWhere(gone: (QueueItem) -> Boolean) {
+        val rules = rules()
+        edit { q ->
+            val afterGap = q.zipWithNext().filter { (a, b) -> gone(a) && !gone(b) }.map { it.second.episodeId }.toSet()
+            val rest = q.filterNot(gone)
+            if (afterGap.isEmpty()) rest else spread(rest, rules, afterGap)
+        }
+    }
 
     /**
      * Moves an episode to just before [beforeId], or to the end when that is null. Ids, not places: the queue can
@@ -230,8 +266,9 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
             // Read under the queue's lock, so that an episode added meanwhile has its place in its show's order.
             val rank = showOrder(q.map { it.showId }.distinct())
             val playing = playingId()?.let { id -> q.firstOrNull { it.episodeId == id } }
-            listOfNotNull(playing) +
+            val rebuilt = listOfNotNull(playing) +
                 QueuePlanner.rebuild(q - setOfNotNull(playing), { rank[it] ?: Int.MAX_VALUE }, rules, playing?.turn)
+            spread(rebuilt, rules, changed = null)
         }
     }
 

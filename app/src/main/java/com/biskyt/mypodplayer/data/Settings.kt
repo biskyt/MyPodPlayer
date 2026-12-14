@@ -32,7 +32,7 @@ data class Settings(
     val skipBackSeconds: Int = 10,
     val skipForwardSeconds: Int = 30,
     /** After a pause, the player goes back [PAUSE_BACK_MS], so that the next play starts with the last words again (the owner, 2026-12-14). */
-    val backOnPause: Boolean = false,
+    val backOnPause: Boolean = true,
     val speed: Float = 1f,
     /** Make transcripts on the phone with Whisper, for podcasts with no transcript in their feed. */
     val whisper: Boolean = true,
