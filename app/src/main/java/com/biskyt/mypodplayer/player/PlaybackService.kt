@@ -100,7 +100,7 @@ class PlaybackService : MediaLibraryService() {
     private var backMs = Settings().skipBackSeconds * 1000L
     private var forwardMs = Settings().skipForwardSeconds * 1000L
     private var bleep = true
-    private var backOnPause = false
+    private var backOnPause = Settings().backOnPause
 
     /** A segment that the user went back into after a skip: not skipped again in this play. */
     private val allowed = mutableSetOf<Segment>()

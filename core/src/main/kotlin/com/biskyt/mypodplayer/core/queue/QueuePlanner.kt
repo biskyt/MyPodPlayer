@@ -145,6 +145,30 @@ object QueuePlanner {
         return insertAll(others, own, rules, now).queue
     }
 
+    /**
+     * No show plays twice in a row while another show has an episode to play (the owner, 2026-12-14). Where two
+     * episodes of one show are next to each other after [start], the next episode of another show moves up between them,
+     * with the turn of the place that it takes. So a show of a high priority comes back often, with other shows between
+     * its episodes, and they take turns. The moved episode goes up, and each episode of the doubled show goes down one
+     * place for each episode put before it. "Always next" episodes can be next to each other. [start] is the episode
+     * that plays (it stays), or 0. With [only], a pair is split only when one of the two is in it (the episodes that a
+     * change added or moved), so the user's own order stays.
+     */
+    fun spread(queue: List<QueueItem>, rules: (Long) -> ShowRule, start: Int = 0, only: Set<Long>? = null): List<QueueItem> {
+        val q = queue.toMutableList()
+        fun doubled(i: Int) = q[i].showId == q[i - 1].showId &&
+            !rules(q[i].showId).alwaysNext &&
+            (only == null || q[i].episodeId in only || q[i - 1].episodeId in only)
+        for (i in start + 1 until q.size) {
+            if (!doubled(i)) continue
+            // The next episode of another show, if any: else every one after is of this show.
+            val other = (i + 1 until q.size).firstOrNull { q[it].showId != q[i].showId } ?: return q
+            // As [place] does, with the turn of its new neighbour, in place: the list can be long.
+            q.add(i, q.removeAt(other).copy(turn = q[i].turn))
+        }
+        return q
+    }
+
     /** Puts [item] at [at] with the turn of its new neighbour, so that the queue stays in turn order. */
     fun place(queue: List<QueueItem>, item: QueueItem, at: Int): List<QueueItem> {
         val rest = queue.filterNot { it.episodeId == item.episodeId }
