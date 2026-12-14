@@ -1,0 +1,39 @@
+name: Store listing
+
+# Sends the Google Play store listing from store/ (store/README.md): the text in store/listing/<language>/, the icon,
+# the feature graphic and the phone and tablet screenshots. Start it by hand from the Actions tab, on main, after a
+# change to store/. Play reviews the changed listing before it shows. Play Console's own pages (App content, contact
+# details, price) are not part of it.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-listing
+  cancel-in-progress: false
+
+jobs:
+  listing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install google-auth==2.40.3 requests==2.32.5
+
+      - name: Send the listing
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::error::The PLAY_SERVICE_ACCOUNT_JSON secret is not set."
+            exit 1
+          fi
+          python3 .github/scripts/play-listing.py com.biskyt.mypodplayer

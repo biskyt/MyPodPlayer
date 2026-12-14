@@ -1,0 +1,57 @@
+name: Play upload
+
+# Uploads a published release's app bundle to Google Play's closed testing track again: for when the Release run's own
+# upload failed (for example "The service is currently unavailable") after the GitHub release was published. Start it
+# from the Actions tab on main, with the release's tag (for example v1.0.9). It uploads the bundle that the release
+# built and signed (its run's artifact, kept 90 days), not a new build.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release's tag, for example v1.0.9"
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: play-upload
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # On main: for the upload action and CHANGELOG.md, which still has the release's section.
+      - uses: actions/checkout@v5
+
+      - name: Find the release's bundle
+        id: bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          HAS_PLAY_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || fail "Start it on main, not $GITHUB_REF"
+          [ "$HAS_PLAY_ACCOUNT" = true ] || fail "The PLAY_SERVICE_ACCOUNT_JSON secret is not set"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "'$TAG' is not a release tag such as v1.0.9"
+          v=${TAG#v}
+          gh release view "$TAG" > /dev/null || fail "No published release $TAG"
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          artifact="MyPodPlayer-$v-play-bundle"
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$artifact" \
+            --jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_sha == \"$sha\")][0].workflow_run.id // empty")
+          [ -n "$run" ] || fail "No bundle for $TAG: its Release run's artifact is gone (kept 90 days), or it is before 1.0.9"
+          gh run download "$run" --name "$artifact" --dir play
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/play-upload
+        with:
+          service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          version: ${{ steps.bundle.outputs.version }}
+          status: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}
+          notes-language: ${{ vars.PLAY_NOTES_LANGUAGE || 'en-GB' }}

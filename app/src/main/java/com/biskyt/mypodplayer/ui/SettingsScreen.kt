@@ -80,6 +80,7 @@ fun SettingsScreen(container: AppContainer) {
     var report by remember { mutableStateOf<ImportReport?>(null) }
     var defaults by remember { mutableStateOf(false) }
     var confirmAll by remember { mutableStateOf(false) }
+    var licences by remember { mutableStateOf(false) }
 
     fun update(change: (Settings) -> Settings) = scope.launch { container.settings.update(change) }
 
@@ -186,11 +187,15 @@ fun SettingsScreen(container: AppContainer) {
             Hint("Search and top podcasts use your phone's country: ${s.country}.")
 
             // The owner, 2026-12-14: to tell which build is installed.
-            Group("About") { InfoRow("Version", versionText()) }
+            Group("About") {
+                InfoRow("Version", versionText())
+                LinkRow("Open-source licences") { licences = true }
+            }
             Spacer(Modifier.height(24.dp))
         }
     }
 
+    if (licences) LicencesDialog { licences = false }
     if (defaults) {
         DefaultsSheet(container, s.showDefaults, onClose = { defaults = false }, onApplyToAll = { confirmAll = true })
     }

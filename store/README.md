@@ -10,6 +10,24 @@ To make them again after the app's look changes:
 ./gradlew :app:recordRoborazziDebug --tests '*StoreAssetsTest*' -PstoreAssets
 ```
 
+## Sending the listing to Play
+
+The **Store listing** workflow (`.github/workflows/store-listing.yml`, from the Actions tab on `main`) sends the text
+in `listing/en-GB/` and the icon, the feature graphic and the phone and tablet screenshots to Google Play. Each kind
+of picture is replaced as a whole. Play reviews the changed listing before it shows. Set these by hand in Play
+Console: App content (privacy policy, data safety, content rating, target audience, ads), the price and the contact
+details.
+
+- Privacy policy: https://biskyt.github.io/mypodplayer/privacy.html (in the `biskyt/biskyt.github.io` repository).
+
+## Listing text
+
+| File | Play Console field | Limit |
+|---|---|---|
+| `listing/en-GB/title.txt` | App name | 30 characters |
+| `listing/en-GB/short-description.txt` | Short description | 80 characters |
+| `listing/en-GB/full-description.txt` | Full description | 4000 characters |
+
 ## Graphics
 
 | File | Play Console field | Size |

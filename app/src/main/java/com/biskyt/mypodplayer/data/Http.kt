@@ -12,7 +12,7 @@ import okhttp3.Response
 
 object Http {
     /** Every request says which app it is, as hosts ask. */
-    val userAgent = "MyPodPlayer/${BuildConfig.VERSION_NAME} (+https://github.com/biskyt/MyPodPlayer)"
+    val userAgent = "MyPodPlayer/${BuildConfig.VERSION_NAME} (+https://biskyt.github.io/mypodplayer/privacy.html)"
 
     /**
      * The HTTP library's own user agent, as a download tool sends it. Some ad servers put no adverts into a file for

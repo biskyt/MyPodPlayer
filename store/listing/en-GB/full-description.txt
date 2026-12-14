@@ -1,0 +1,37 @@
+MyPodPlayer is a podcast player for people who follow many podcasts. It keeps one fair playlist for all of them, and it finds the adverts, intros and outros so that it can skip them.
+
+AUTOMATIC PLAYLIST MANAGEMENT BY PRIORITY
+• Give each podcast a priority from 1 to 5, or "Always next".
+• Up next puts your podcasts in turns. A podcast with a higher priority comes back more often.
+• No podcast plays twice in a row while other podcasts have episodes in Up next.
+• New episodes download and take their turn automatically.
+• Rebuild Up next at any time. The episode that plays now stays at the top.
+• Play the newest episodes first, or the oldest first to catch up on a series.
+
+AUTOMATIC AD DETECTION AND SKIPPING, USING LOCAL AI
+• The app finds adverts, sponsor messages, intros, outros and self promotion.
+• All the analysis is on your phone. Your audio never goes to a server.
+• On phones with a supported AI processor (NPU), the speech recognition uses it.
+• Choose the scan for each podcast: none, audio only, light or full.
+• The app can ask a podcast's host for the episode without inserted adverts. Or it can compare two downloads to find the adverts that the host inserted.
+• The seek bar shows each part that the app found, in colour.
+• A short tone tells you when the player skips a part. Tap "Go back" to hear it.
+• Choose which kinds of part to skip, for the app and for each podcast.
+
+A PLAYER FOR EVERY DAY
+• Skip back and forward by the time that you choose.
+• It goes back 3 seconds after a pause, so that you do not lose your place.
+• Playback speed and a sleep timer.
+• Controls on the lock screen, in the notification and on headset buttons.
+• Android Auto: Up next and your podcasts in the car, with voice search.
+• Layouts for phones, tablets and foldable phones.
+
+YOUR PODCASTS, YOUR WAY
+• Search for podcasts and see the top podcasts in your country.
+• Import your podcasts from an OPML file or a Podcast Addict backup.
+• Use your own paid ad-free feed for a podcast.
+• Back up your podcasts, your places and the parts that the app found. After a restore, an episode keeps its parts when its file is the same, with no new scan.
+
+PRIVATE
+• No account, no adverts in the app and no tracking.
+• The app connects only to your podcasts' hosts, to Apple's podcast search, and to download its AI models one time. Android's own backup can also keep a copy of your latest backup in your Google account.

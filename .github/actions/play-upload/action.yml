@@ -1,0 +1,48 @@
+name: Upload to Google Play
+description: >-
+  Uploads a released version's app bundle to Google Play's closed testing track ("Closed testing - Alpha" in Play
+  Console), with the version's CHANGELOG.md section as "What's new" (cut to Play's limit). The Release and Play upload
+  workflows use it, after the version's GitHub release is published. The bundle is play/MyPodPlayer-<version>.aab, and
+  R8's play/mapping.txt (for readable crash reports in Play Console) goes with it when it is there.
+
+inputs:
+  service-account-json:
+    description: The Play service account's JSON key (the PLAY_SERVICE_ACCOUNT_JSON secret).
+    required: true
+  version:
+    description: The versionName, for example 1.0.9.
+    required: true
+  status:
+    description: draft (sent by hand from Play Console; the only status that Play takes before the app is published) or completed (to testers after Play's review).
+    default: draft
+  notes-language:
+    description: The language of "What's new" (one of the store listing's languages).
+    default: en-GB
+
+runs:
+  using: composite
+  steps:
+    - name: What's new
+      id: notes
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        LANGUAGE: ${{ inputs.notes-language }}
+      run: |
+        dir="$RUNNER_TEMP/whatsnew"
+        mkdir -p "$dir"
+        .github/scripts/release-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
+        python3 .github/scripts/play-notes.py "$RUNNER_TEMP/notes.md" > "$dir/whatsnew-$LANGUAGE"
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+        [ ! -f play/mapping.txt ] || echo "mapping=play/mapping.txt" >> "$GITHUB_OUTPUT"
+
+    - uses: r0adkll/upload-google-play@v1
+      with:
+        serviceAccountJsonPlainText: ${{ inputs.service-account-json }}
+        packageName: com.biskyt.mypodplayer
+        releaseFiles: play/MyPodPlayer-${{ inputs.version }}.aab
+        releaseName: ${{ inputs.version }}
+        track: alpha
+        status: ${{ inputs.status }}
+        whatsNewDirectory: ${{ steps.notes.outputs.dir }}
+        mappingFile: ${{ steps.notes.outputs.mapping }}
