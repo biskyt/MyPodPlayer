@@ -1,0 +1,80 @@
+# Changelog
+
+## 1.0.0
+- Each podcast has a priority from 1 to 5: higher priorities play more often.
+- "Always next" keeps a podcast's new episodes at the top of Up next.
+- No episode waits for ever behind new episodes.
+- Rebuild Up next puts it in priority order again, with the playing episode at the top.
+- An older download no longer puts a podcast's episodes back to back.
+- Each episode's menu always offers a light scan and a full scan.
+- "Mark this and older as played" lets you start a podcast part-way through.
+- A podcast's page can mark all its episodes as played or not played.
+- A podcast's page has round action buttons and a More sheet, as an episode's page does.
+- A headset's next and previous buttons skip forward and back.
+- The headset's play button resumes the last episode, also after a long break.
+- Voice search plays a podcast by its name, in the car or on the phone.
+- Android Auto: play Up next or any podcast in the car, with the same skips.
+- Each podcast has four scan choices: no scan, audio, light or full.
+- The light scan transcribes only the start, the end and the likely ad breaks.
+- A new advert finder judges the transcript phrase by phrase, with the episode's description.
+- Skips start and end at the pauses between sentences.
+- Self promotion is a skip choice of its own, on by default, with one beep.
+- Scans use the faster Whisper-Tiny on the phone's NPU.
+- Podcasts that use plain http, such as the BBC's, download again.
+- A podcast's page and its settings show the company that hosts it, such as Acast or Megaphone.
+- Prevent ad insertion is one choice: ask the provider, detect and remove, or off.
+- Test ad insertion compares three copies asked without ads, then suggests Ask or Detect.
+- Asking the provider not to insert ads is the default for every podcast.
+- Detecting inserted adverts no longer needs a transcript.
+- Settings › Skip log records each skip and each move in an episode, with the words near it.
+- Share sends the skip log and the scan log as one file.
+- Backups of your podcasts, played episodes, places, Up next and settings, daily by default.
+- Android keeps the latest backup in your Google account, and a new phone offers to restore it.
+- Settings that you did not change now follow the app's new defaults.
+- A new look: a dark design with the playing show's colours behind every screen.
+- Now playing shows the adverts in colour on the seek bar, and the next episode at the bottom.
+- An episode's page has one Play button, four short actions, and the rest under More.
+- Settings has grouped cards, and Storage shows what the app keeps on the phone.
+- The app deletes leftover files when it opens.
+- The tabs move to the side only when the screen is wide for its height.
+- "Sync enabled" replaces "Keep the next episodes downloaded", and podcasts with sync off are dimmed in Podcasts.
+- The skip tone beeps once for an intro or outro, twice for an advert, and three times for a sponsor message.
+- Skip back is 10 s by default.
+- Search for shows, see the top shows, or add a feed by its address.
+- New episodes go into the queue in turns, so that every show gets its go.
+- Each show can play next, go in at a set place, or wait its turn.
+- The app checks for new episodes every day at a time that you choose.
+- Downloads come on Wi-Fi, and the app keeps the newest downloads of each show.
+- The app scans for adverts, sponsor messages, intros and outros, and skips adverts, with a short, soft bleep.
+- You can use your own ad-free feed for a show.
+- You can bring your shows, played episodes and playlist from Podcast Addict.
+- You can bring and save your shows as an OPML file.
+- "Play from the start" in an episode's menu, and "Start again" in the player, play an episode from 0:00.
+- Whisper makes transcripts on the phone, on its NPU where it has one, to find sponsor messages.
+- A tap on an episode opens its details: the description, its links, and the parts that the scan found.
+- "Hide played" on a podcast's page lists only the episodes still to play.
+- Downloads and scans run with a notification, so that Android does not stop them.
+- A download that stopped part-way goes on from where it stopped.
+- A failed download tries again by itself, and its menu says why it failed.
+- Settings has a button to let the app run in the background without limits.
+- The player has a sleep timer, playback speeds, and a speed for each show.
+- Each show plays newest first, or oldest first to catch up on it.
+- The next episodes of each show stay downloaded, the queued ones first.
+- Up next is the one list: each download is in it, with its download and scan state.
+- Filters on Up next show the episodes that download or wait for a scan.
+- "Scan all" is an icon in Up next's top bar, apart from the filters.
+- "Stop scans" on Up next stops every scan; you can then scan one episode.
+- A scan that Android stopped starts again when the app opens.
+- Settings › Scan log shows what each scan did and how long it took.
+- Only one scan runs at a time.
+- Settings › Skip chooses for every podcast: adverts and sponsor messages, intros, and outros. To keep a podcast's adverts, turn off its scan.
+- The app chooses its speech model: on the Snapdragon 8 Gen 3, Qualcomm's Whisper on the NPU reads an hour in about 3 minutes.
+- Each scan keeps its transcript as subtitles, and the episode's page shows it.
+- The scan's progress shows how far the current step is.
+- The episode that plays stays in Up next until it ends.
+- "Scan later" is now "Queued for scan".
+- "Test ad insertion" in Podcast Settings tells you if the host inserts adverts, and if the app avoids them.
+- The app uses the word "podcast" everywhere, and its text is in plain English.
+- Settings has Default Podcast Settings for new podcasts, and can give them to all podcasts.
+- Each episode shows the progress of its download and of its advert scan.
+- On a foldable phone, the open screen shows two panes, and the cover screen fits each episode.

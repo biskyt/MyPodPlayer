@@ -1,0 +1,50 @@
+name: CI
+
+# On pull requests only, as in the sister apps. Also by hand from the Actions tab.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      # Robolectric fetches its Android images (about 250 MB) into ~/.m2 on first use, outside Gradle's cache.
+      - name: Robolectric cache key
+        id: robolectric
+        run: echo "key=$(.github/scripts/robolectric-cache-key.sh)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric.outputs.key }}
+
+      - name: Style and static checks
+        run: ./gradlew ktlintCheck detekt lintDebug
+
+      - name: Unit and Robolectric tests
+        run: ./gradlew :core:test :app:testDebugUnitTest
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: reports
+          retention-days: 7
+          path: '**/build/reports/'

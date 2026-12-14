@@ -1,0 +1,257 @@
+package com.biskyt.mypodplayer.data
+
+import com.biskyt.mypodplayer.core.queue.CatchUp
+import com.biskyt.mypodplayer.core.queue.PlayOrder
+import com.biskyt.mypodplayer.core.queue.QueueItem
+import com.biskyt.mypodplayer.core.queue.QueuePlanner
+import com.biskyt.mypodplayer.core.queue.ShowRule
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * The play queue ("Up next"). Episodes that the feeds bring go in by each show's priority ([QueuePlanner]). The user
+ * can also add, move and remove episodes by hand. [lastPlayed] is the episode that the player has (it plays or is
+ * paused), also after the app's process ended.
+ */
+class QueueRepository(private val db: PodDatabase, private val lastPlayed: () -> Long? = { null }) {
+    private val lock = Mutex()
+
+    /** The episode that plays now: the rules work only on the queue after it. */
+    @Volatile private var nowPlayingId: Long? = null
+
+    val rows = db.episodes().observeQueue()
+
+    suspend fun ids(): List<Long> = db.queue().items().map { it.episodeId }
+
+    private suspend fun rules(): (Long) -> ShowRule {
+        val rules = db.shows().subscribed().associate { it.id to it.rule }
+        return { rules[it] ?: ShowRule() }
+    }
+
+    /**
+     * An episode starts to play. It stays in the queue, in its place, and the list marks it as playing (the owner,
+     * 2026-12-12: Up next is the one list). It leaves when it is played to its end. An episode that was not in the
+     * queue (played from its podcast's page) goes to the top.
+     */
+    suspend fun startPlaying(episode: EpisodeEntity) {
+        nowPlayingId = episode.id
+        edit { q -> if (q.any { it.episodeId == episode.id }) q else QueuePlanner.place(q, QueueItem(episode.id, episode.showId), 0) }
+    }
+
+    /** True when [episodeId] is the episode that the player has. */
+    fun isPlaying(episodeId: Long) = nowPlayingId == episodeId
+
+    fun stoppedPlaying() {
+        nowPlayingId = null
+    }
+
+    /**
+     * Adds new episodes from the feeds, by their shows' rules. Played episodes are not added. A show that plays oldest
+     * first gets its next unplayed episodes in place of its new ones ([catchUp]).
+     */
+    suspend fun addNew(episodes: List<EpisodeEntity>) {
+        val shows = episodes.map { it.showId }.distinct().mapNotNull { db.shows().get(it) }
+        val oldestFirst = shows.filter { it.playOrder == PlayOrder.OLDEST_FIRST }
+        val oldestIds = oldestFirst.map { it.id }.toSet()
+        insert(episodes.filterNot { it.played || it.showId in oldestIds }.map { QueueItem(it.id, it.showId) })
+        catchUp(oldestFirst)
+    }
+
+    /** Tops up the queue of each show that plays oldest first with its oldest unplayed episodes. */
+    suspend fun catchUp(shows: List<ShowEntity>) {
+        val catchingUp = shows.filter { it.subscribed && it.playOrder == PlayOrder.OLDEST_FIRST }
+        if (catchingUp.isEmpty()) return
+        val queued = ids().toSet()
+        val episodes = db.episodes().briefs(catchingUp.map { it.id }).groupBy { it.showId }
+        insert(
+            catchingUp.flatMap { show ->
+                val briefs = episodes[show.id].orEmpty()
+                CatchUp.toQueue(briefs.map { it.forCatchUp() }, queued, nowPlayingId)
+                    .map { QueueItem(it, show.id) }
+            },
+        )
+    }
+
+    /**
+     * Adds the unplayed episodes of [showIds] that are downloaded or wait or run to download, and are not in the
+     * queue, by each show's rule and in the show's order ([QueuePlanner.insertInOrder]). Only the show's own later episodes can
+     * move, each on by one of the show's places.
+     * The queue is the app's one list (the owner, 2026-12-12): each download is in it from its start, with its state.
+     * The app calls this when downloads start, and for every show when it opens (a repair for older data).
+     */
+    suspend fun addDownloads(showIds: Collection<Long>) {
+        val shows = db.shows().getAll(showIds.distinct()).filter { it.subscribed }
+        if (shows.isEmpty()) return
+        val episodes = db.episodes().briefs(shows.map { it.id }).groupBy { it.showId }
+        lock.withLock {
+            val rules = rules()
+            var queue = db.queue().items()
+            // The player's episode stays where it is (also when it is paused after the app's process ended).
+            val skip = queue.map { it.episodeId }.toSet() + listOfNotNull(playingId())
+            var changed = false
+            for (show in shows) {
+                val briefs = episodes[show.id].orEmpty()
+                val downloaded = briefs.filter { it.download in IN_QUEUE }.map { it.id }.toSet()
+                val rank = rankInShow(show, briefs)
+                val add = rank.keys.filter { it in downloaded && it !in skip }
+                if (add.isEmpty()) continue
+                var added = false
+                queue = afterPlaying(queue) { rest, now ->
+                    QueuePlanner.insertInOrder(
+                        rest,
+                        add.map { QueueItem(it, show.id) },
+                        rank = { rank[it] ?: Int.MAX_VALUE },
+                        rules = rules,
+                        now = now,
+                    ).also { added = it.added }.queue
+                }
+                changed = changed || added
+            }
+            if (changed) db.queue().replace(queue)
+        }
+    }
+
+    /** Puts episodes in by their shows' rules. */
+    private suspend fun insert(items: List<QueueItem>) = lock.withLock {
+        if (items.isEmpty()) return@withLock
+        val rules = rules()
+        var added = false
+        val queue = afterPlaying(db.queue().items()) { rest, now ->
+            QueuePlanner.insertAll(rest, items, rules, now).also { added = it.added }.queue
+        }
+        if (added) db.queue().replace(queue)
+    }
+
+    /**
+     * Applies [change] to the part of [queue] after the episode that plays, and keeps the part up to it as it is. The
+     * episode that plays stays in the queue (it shows as playing), so the rules work only on what plays after it:
+     * "Play next" and a show that plays next then really play next.
+     */
+    private fun afterPlaying(queue: List<QueueItem>, change: (rest: List<QueueItem>, now: Long?) -> List<QueueItem>): List<QueueItem> {
+        // After a restart, the paused episode is the last one played: it keeps its place, and its turn is the current one.
+        val at = playingId()?.let { playing -> queue.indexOfFirst { it.episodeId == playing } } ?: -1
+        return queue.take(at + 1) + change(queue.drop(at + 1), queue.getOrNull(at)?.turn)
+    }
+
+    /** The episode that plays keeps its place: "Play next" and "Add to the end" do not move it. */
+    suspend fun playNext(episode: EpisodeEntity) = if (isPlaying(episode.id)) {
+        Unit
+    } else {
+        edit { q ->
+            afterPlaying(
+                q.filterNot {
+                    it.episodeId == episode.id
+                }
+            ) { rest, _ -> QueuePlanner.place(rest, QueueItem(episode.id, episode.showId), 0) }
+        }
+    }
+
+    suspend fun playLast(episode: EpisodeEntity) = if (isPlaying(episode.id)) {
+        Unit
+    } else {
+        edit { q -> QueuePlanner.place(q, QueueItem(episode.id, episode.showId), q.size) }
+    }
+
+    /**
+     * Puts an episode back in its turn by its show's priority, as if the feed had just brought it. The user chose it,
+     * so its order does not matter.
+     */
+    suspend fun addByRule(episode: EpisodeEntity) {
+        if (isPlaying(episode.id)) return
+        val rules = rules()
+        edit { q ->
+            afterPlaying(q.filterNot { it.episodeId == episode.id }) { rest, now ->
+                QueuePlanner.insert(rest, QueueItem(episode.id, episode.showId), rules, now).queue
+            }
+        }
+    }
+
+    suspend fun remove(episodeId: Long) = removeAll(listOf(episodeId))
+
+    suspend fun removeAll(episodeIds: Collection<Long>) = episodeIds.toSet().let { ids ->
+        edit { q -> q.filterNot { it.episodeId in ids } }
+    }
+
+    /**
+     * The shows' episodes take new turns by their priorities, in their order, after a change of priority. The other
+     * episodes keep their places, also those that the user moved.
+     */
+    suspend fun takeNewTurns(showIds: Collection<Long>) {
+        if (showIds.isEmpty()) return
+        val rules = rules()
+        edit { q ->
+            afterPlaying(q) { rest, now -> showIds.fold(rest) { acc, show -> QueuePlanner.retake(acc, show, rules, now) } }
+        }
+    }
+
+    suspend fun removeShow(showId: Long) = edit { q -> q.filterNot { it.showId == showId } }
+
+    /**
+     * Moves an episode to just before [beforeId], or to the end when that is null. Ids, not places: the queue can
+     * change while the user drags (an episode ends, a check adds new ones).
+     */
+    suspend fun moveBefore(episodeId: Long, beforeId: Long?) = edit { q ->
+        val moving = q.firstOrNull { it.episodeId == episodeId } ?: return@edit q
+        val rest = q.filterNot { it.episodeId == episodeId }
+        val at = beforeId?.let { id -> rest.indexOfFirst { it.episodeId == id } }?.takeIf { it >= 0 } ?: rest.size
+        QueuePlanner.place(rest, moving, at)
+    }
+
+    /**
+     * Builds Up next again by the podcasts' priorities (the owner, 2026-12-14): the user's moves are undone, and each
+     * podcast's episodes are in its own order. The episode that plays now (or the paused one, after a restart) goes to
+     * the top, and its turn is the current one.
+     */
+    suspend fun rebuild() {
+        val rules = rules()
+        edit { q ->
+            // Read under the queue's lock, so that an episode added meanwhile has its place in its show's order.
+            val rank = showOrder(q.map { it.showId }.distinct())
+            val playing = playingId()?.let { id -> q.firstOrNull { it.episodeId == id } }
+            listOfNotNull(playing) +
+                QueuePlanner.rebuild(q - setOfNotNull(playing), { rank[it] ?: Int.MAX_VALUE }, rules, playing?.turn)
+        }
+    }
+
+    /** Each episode's place in its show's order (newest or oldest first), for the shows of [showIds]. */
+    private suspend fun showOrder(showIds: List<Long>): Map<Long, Int> {
+        val briefs = db.episodes().briefs(showIds).groupBy { it.showId }
+        return db.shows().getAll(showIds).fold(emptyMap()) { all, show -> all + rankInShow(show, briefs[show.id].orEmpty()) }
+    }
+
+    /** Each unplayed episode's place in its show's order (newest or oldest first), in that order. */
+    private fun rankInShow(show: ShowEntity, briefs: List<EpisodeBrief>): Map<Long, Int> =
+        CatchUp.inOrder(briefs.map { it.forCatchUp() }, show.playOrder).withIndex().associate { (i, e) -> e.id to i }
+
+    /** The episode that plays now, or else the paused one after a restart (the last played). */
+    private fun playingId() = nowPlayingId ?: lastPlayed()
+
+    /**
+     * The episode to play when [episodeId] ends: the one after it in the queue. After the last one, the queue goes on
+     * from its top, so that the episodes above one that the user played first are not left out.
+     */
+    suspend fun nextAfter(episodeId: Long): Long? = next(ids(), episodeId)
+
+    /** The episode that plays after [episodeId], as Up next changes. */
+    fun observeNextAfter(episodeId: Long): Flow<Long?> = db.queue().observeIds().map { next(it, episodeId) }
+
+    private fun next(q: List<Long>, episodeId: Long): Long? {
+        val at = q.indexOf(episodeId)
+        return q.getOrNull(at + 1).takeIf { at >= 0 } ?: q.firstOrNull { it != episodeId }
+    }
+
+    /** A whole queue in a given order (a restore's), one turn of the default priority apart. */
+    suspend fun replaceAll(episodeIds: List<Long>) = lock.withLock { db.queue().replaceIds(episodeIds.distinct()) }
+
+    private suspend fun edit(change: suspend (List<QueueItem>) -> List<QueueItem>) = lock.withLock {
+        val items = db.queue().items()
+        val changed = change(items)
+        // No write when nothing changed: each write makes the lists read the queue again.
+        if (changed != items) db.queue().replace(changed)
+    }
+}
+
+/** The download states of an episode that is in the queue: it downloads, waits to download, or is downloaded. */
+val IN_QUEUE = setOf(DownloadState.QUEUED, DownloadState.RUNNING, DownloadState.DONE)

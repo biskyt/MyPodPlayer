@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.kotlin/
+spike-out/
+__pycache__/
+app/screenshots/
+*.apk
+store/video/

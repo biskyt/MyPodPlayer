@@ -1,0 +1,204 @@
+package com.biskyt.mypodplayer.data
+
+import androidx.room.withTransaction
+import com.biskyt.mypodplayer.core.feed.Feed
+import com.biskyt.mypodplayer.core.feed.FeedEpisode
+import com.biskyt.mypodplayer.core.feed.FeedParser
+import com.biskyt.mypodplayer.core.feed.NewEpisodes
+import com.biskyt.mypodplayer.core.queue.CatchUp
+import com.biskyt.mypodplayer.core.queue.CatchUpEpisode
+import com.biskyt.mypodplayer.core.queue.PlayOrder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+
+/** Reads feeds, keeps each show's episodes up to date, and gives new episodes to the queue and the downloads. */
+class FeedRepository(
+    private val db: PodDatabase,
+    private val http: OkHttpClient,
+    private val queue: QueueRepository,
+    private val defaults: suspend () -> ShowDefaults,
+    /** The queue of these shows changed: their downloads can need a top-up. */
+    private val onQueued: suspend (Set<Long>) -> Unit,
+) {
+    suspend fun fetch(url: String): Feed = withContext(Dispatchers.IO) {
+        http.get(url).use { response ->
+            val body = response.body ?: throw HttpException(response.code, "Empty reply")
+            FeedParser.parse(body.byteStream(), body.contentType()?.charset()?.name())
+        }
+    }
+
+    /**
+     * Subscribes to a feed. Its newest episode goes into the queue, by the show's rule. Older episodes are only listed,
+     * so a new show never fills the queue with its back catalogue.
+     */
+    suspend fun subscribe(url: String, addNewest: Boolean = true): Long {
+        db.shows().byUrl(url)?.let { old ->
+            if (!old.subscribed) db.shows().update(old.copy(subscribed = true, subscribedAt = System.currentTimeMillis()))
+            return old.id
+        }
+        val feed = fetch(url)
+        val show = defaults().applyTo(
+            ShowEntity(
+                feedUrl = url,
+                title = feed.title.ifBlank { url },
+                author = feed.author,
+                description = feed.description,
+                imageUrl = feed.imageUrl,
+                link = feed.link,
+                checkedAt = System.currentTimeMillis(),
+            ),
+        )
+        val id = db.shows().insert(show)
+        val episodes = insert(id, feed.episodes)
+        // Without its newest episode (an import), the caller tops up the downloads once the played marks are in.
+        if (addNewest) {
+            queueFirst(show.copy(id = id), episodes)
+            onQueued(setOf(id))
+        }
+        return id
+    }
+
+    /**
+     * Moves a show to another feed, such as the user's own ad-free feed. The played marks and places stay: episodes
+     * with the same guid are the same. Episodes that only the new feed has are listed, not queued.
+     */
+    suspend fun changeFeed(showId: Long, url: String) {
+        val feed = fetch(url)
+        val show = db.shows().get(showId)?.copy(feedUrl = url.trim()) ?: return
+        db.shows().update(show)
+        val news = save(showId, feed)
+        queue.addNew(news.sortedBy { it.publishedAt })
+        onQueued(setOf(showId))
+    }
+
+    /** Takes the show out. Its downloads are for the caller to delete first. */
+    suspend fun unsubscribe(showId: Long) {
+        queue.removeShow(showId)
+        db.shows().delete(showId)
+    }
+
+    /**
+     * Checks every subscribed show, [PARALLEL] at a time. All their new episodes then go into the queue together,
+     * oldest first, so that the order does not depend on which feed answered first. A show that fails keeps its
+     * error. Gives the number of new episodes.
+     */
+    suspend fun refreshAll(): Int {
+        val limit = Semaphore(PARALLEL)
+        val news = coroutineScope {
+            db.shows().subscribed().map { show ->
+                async {
+                    limit.withPermit {
+                        runCatching { save(show.id, fetch(show.feedUrl)) }.getOrElse { error ->
+                            db.shows().setCheckError(show.id, error.message ?: error.javaClass.simpleName)
+                            emptyList()
+                        }
+                    }
+                }
+            }.awaitAll().flatten()
+        }
+        // The caller tops up every show's downloads after the check.
+        queue.addNew(news.sortedBy { it.publishedAt })
+        return news.size
+    }
+
+    /** Puts the show's first episode in its order into the queue: the newest, or the oldest unplayed to catch up. */
+    private suspend fun queueFirst(show: ShowEntity, episodes: List<EpisodeEntity>) {
+        if (show.playOrder == PlayOrder.OLDEST_FIRST) {
+            queue.catchUp(listOf(show))
+        } else {
+            val newest = CatchUp.newest(episodes.map { CatchUpEpisode(it.id, it.publishedAt, it.played) })
+            queue.addNew(episodes.filter { it.id == newest })
+        }
+    }
+
+    /**
+     * Sets the order in which a show's episodes go into the queue. Its queued episodes are taken out, and the first in
+     * the new order goes in: the oldest unplayed one, or the newest.
+     */
+    suspend fun setPlayOrder(showId: Long, order: PlayOrder, notify: Boolean = true) {
+        val show = db.shows().get(showId)?.copy(playOrder = order) ?: return
+        db.shows().update(show)
+        queue.removeShow(showId)
+        queueFirst(show, db.episodes().forShow(showId))
+        if (notify) onQueued(setOf(showId))
+        // The show's downloads go back in, in the new order: each download is in the queue.
+        queue.addDownloads(listOf(showId))
+    }
+
+    /**
+     * Saves what a feed says now. Gives the show's new episodes, which are not queued yet. The show is read again here:
+     * the user can change its settings while the feed downloads.
+     */
+    private suspend fun save(showId: Long, feed: Feed): List<EpisodeEntity> = db.withTransaction {
+        val show = db.shows().get(showId) ?: return@withTransaction emptyList()
+        val moved = feed.newFeedUrl?.takeIf { it != show.feedUrl && db.shows().byUrl(it) == null }
+        db.shows().update(
+            show.copy(
+                feedUrl = moved ?: show.feedUrl,
+                title = feed.title.ifBlank { show.title },
+                author = feed.author.ifBlank { show.author },
+                description = feed.description.ifBlank { show.description },
+                imageUrl = feed.imageUrl ?: show.imageUrl,
+                link = feed.link ?: show.link,
+                checkedAt = System.currentTimeMillis(),
+                checkError = null,
+            ),
+        )
+        val known = db.episodes().forShow(show.id).associateBy { it.guid }
+        val newestKnown = known.values.maxOfOrNull { it.publishedAt } ?: 0L
+        updateChanged(feed.episodes, known)
+        insert(show.id, feed.episodes.filter { it.guid !in known })
+            .filter { NewEpisodes.isNew(it.publishedAt, newestKnown, show.subscribedAt) }
+    }
+
+    private suspend fun insert(showId: Long, episodes: List<FeedEpisode>): List<EpisodeEntity> {
+        val entities = episodes.map { it.toEntity(showId) }
+        return db.episodes().insertAll(entities).zip(entities).filter { (id, _) -> id > 0 }.map { (id, e) -> e.copy(id = id) }
+    }
+
+    /** A feed can change an episode's address or length after it is out. A downloaded file stays as it is. */
+    private suspend fun updateChanged(episodes: List<FeedEpisode>, known: Map<String, EpisodeEntity>) {
+        for (e in episodes) {
+            val old = known[e.guid] ?: continue
+            val transcript = e.transcripts.firstOrNull()
+            val changed = old.copy(
+                title = e.title.ifBlank { old.title },
+                audioUrl = e.audioUrl,
+                durationMs = old.durationMs ?: e.durationMs,
+                chaptersUrl = e.chaptersUrl ?: old.chaptersUrl,
+                transcriptUrl = transcript?.url ?: old.transcriptUrl,
+                transcriptType = transcript?.type ?: old.transcriptType,
+            )
+            if (changed != old) db.episodes().update(changed)
+        }
+    }
+
+    private fun FeedEpisode.toEntity(showId: Long): EpisodeEntity {
+        val transcript = transcripts.firstOrNull()
+        return EpisodeEntity(
+            showId = showId,
+            guid = guid,
+            title = title.ifBlank { audioUrl.substringAfterLast('/') },
+            description = description,
+            audioUrl = audioUrl,
+            mimeType = mimeType,
+            sizeBytes = sizeBytes,
+            publishedAt = publishedAt ?: 0,
+            durationMs = durationMs,
+            imageUrl = imageUrl,
+            chaptersUrl = chaptersUrl,
+            transcriptUrl = transcript?.url,
+            transcriptType = transcript?.type,
+        )
+    }
+
+    private companion object {
+        const val PARALLEL = 4
+    }
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The files that the app shares: the kept transcripts, and the skip and scan logs. -->
+<paths>
+    <external-files-path name="episodes" path="episodes/" />
+    <files-path name="episodes-internal" path="episodes/" />
+    <files-path name="logs" path="logs/" />
+</paths>

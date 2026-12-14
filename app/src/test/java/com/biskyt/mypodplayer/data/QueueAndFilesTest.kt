@@ -1,0 +1,222 @@
+package com.biskyt.mypodplayer.data
+
+import androidx.test.core.app.ApplicationProvider
+import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.core.ads.AdSettings
+import com.biskyt.mypodplayer.core.queue.Priorities
+import com.biskyt.mypodplayer.work.extension
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class QueueAndFilesTest {
+    private val container get() = ApplicationProvider.getApplicationContext<PodApp>().container
+
+    @Test
+    fun aMoveUsesIdsSoAChangedQueueStillMovesTheRightEpisode() = runBlocking {
+        val show = container.db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val ids = container.db.episodes().insertAll(
+            (1..5).map { EpisodeEntity(showId = show, guid = "$it", title = "E$it", audioUrl = "https://a.example/$it.mp3") },
+        )
+        container.queue.replaceAll(ids)
+        // The user drags E5 to just before E2, while the first episode leaves the queue (it was played).
+        container.queue.remove(ids[0])
+        container.queue.moveBefore(ids[4], ids[1])
+        assertEquals(listOf(ids[4], ids[1], ids[2], ids[3]), container.queue.ids())
+        container.queue.moveBefore(ids[4], null)
+        assertEquals(listOf(ids[1], ids[2], ids[3], ids[4]), container.queue.ids())
+    }
+
+    private fun episode(show: Long, n: Int) =
+        EpisodeEntity(showId = show, guid = "$show-$n", title = "E$n", audioUrl = "https://a.example/$show/$n.mp3", publishedAt = n * 1000L)
+
+    @Test
+    fun everyDownloadIsInTheQueueInItsShowsOrder() = runBlocking {
+        val db = container.db
+        val a = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val b = db.shows().insert(ShowEntity(feedUrl = "https://b.example/rss", title = "B"))
+        val aIds = db.episodes().insertAll((1..3).map { episode(a, it) })
+        val bId = db.episodes().insertAll(listOf(episode(b, 1))).single()
+        // The downloads start together. The show plays newest first, and B takes its turn after A's first episode.
+        container.download(aIds + bId)
+        assertEquals(listOf(aIds[2], bId, aIds[1], aIds[0]), container.queue.ids())
+
+        // An episode taken out of the queue loses its download, so no download is left out of the queue.
+        container.removeFromQueue(aIds[0])
+        assertEquals(DownloadState.REMOVED, db.episodes().get(aIds[0])!!.download)
+        container.queueAllDownloads()
+        assertEquals(listOf(aIds[2], bId, aIds[1]), container.queue.ids())
+    }
+
+    @Test
+    fun aDownloadThatIsNotQueuedGoesInWhenTheAppOpens() = runBlocking {
+        val db = container.db
+        val a = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val ids = db.episodes().insertAll((1..2).map { episode(a, it) })
+        ids.forEach { db.episodes().setDownloaded(it, 1, "/x/$it.mp3") }
+        container.queueAllDownloads()
+        assertEquals(ids.reversed(), container.queue.ids())
+    }
+
+    @Test
+    fun scanAllPutsEveryDownloadWithNoFinishedScanInTheScanQueue() = runBlocking {
+        val db = container.db
+        val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val ids = db.episodes().insertAll(
+            (1..4).map { EpisodeEntity(showId = show, guid = "$it", title = "E$it", audioUrl = "https://a.example/$it.mp3") },
+        )
+        ids.take(3).forEach { db.episodes().setDownloaded(it, 1, "/x/$it.mp3") }
+        db.episodes().setSegments(ids[0], emptyList(), null)
+        db.episodes().setAnalysis(ids[1], AnalysisState.WAITING, null)
+        // Episode 3 was never scanned, and episode 4 is not downloaded.
+        assertEquals(2, container.scanAllDownloads())
+        assertEquals(AnalysisState.DONE, db.episodes().get(ids[0])!!.analysis)
+        assertEquals(AnalysisState.WAITING, db.episodes().get(ids[2])!!.analysis)
+        assertEquals(AnalysisState.NONE, db.episodes().get(ids[3])!!.analysis)
+    }
+
+    @Test
+    fun oneWorkerScansEachWaitingDownloadInTurn() = runBlocking {
+        val db = container.db
+        val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val ids = db.episodes().insertAll((1..3).map { episode(show, it) })
+        // Two downloads wait for a scan. Their files are not there, so each scan fails with its reason.
+        ids.take(2).forEach { db.episodes().setDownloaded(it, 1, "/missing/$it.mp3") }
+        db.episodes().setScansWaiting(ids.take(2))
+        // The third one's download went: its scan does not wait any more.
+        db.episodes().setScansWaiting(listOf(ids[2]))
+        container.deleteDownload(ids[2], byUser = true)
+        val worker = androidx.work.testing.TestListenableWorkerBuilder<com.biskyt.mypodplayer.work.AnalysisWorker>(
+            ApplicationProvider.getApplicationContext(),
+        ).build()
+        assertEquals(androidx.work.ListenableWorker.Result.success(), worker.doWork())
+        assertEquals(listOf(AnalysisState.FAILED, AnalysisState.FAILED, AnalysisState.NONE), ids.map { db.episodes().get(it)!!.analysis })
+    }
+
+    @Test
+    fun stopScansSetsWaitingAndRunningScansBackAndKeepsFinishedOnes() = runBlocking {
+        val db = container.db
+        val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val ids = db.episodes().insertAll((1..3).map { episode(show, it) })
+        ids.forEach { db.episodes().setDownloaded(it, 1, "/x/$it.mp3") }
+        db.episodes().setSegments(ids[0], emptyList(), null)
+        db.episodes().setAnalysis(ids[1], AnalysisState.RUNNING, null)
+        db.episodes().setAnalysis(ids[2], AnalysisState.WAITING, null)
+        container.stopAllScans()
+        // The stopped worker then writes its state: it must not undo the stop.
+        db.episodes().scanWaitsAgain(ids[1])
+        assertEquals(listOf(AnalysisState.DONE, AnalysisState.NONE, AnalysisState.NONE), ids.map { db.episodes().get(it)!!.analysis })
+    }
+
+    @Test
+    fun savedDefaultsWithAQueueModeGetAPriority() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        fun read(saved: String) = json.decodeFromString<ShowDefaults>(withPriority(saved))
+        // "Next" is "Always next" now. Other modes, also the "Off" of the first builds, are the default priority.
+        assertEquals(Priorities.ALWAYS_NEXT, read("""{"queueMode":"NEXT"}""").priority)
+        val defaults = read("""{"playOrder":"OLDEST_FIRST","queueMode":"OFF","keepDownloads":7}""")
+        assertEquals(Priorities.DEFAULT, defaults.priority)
+        assertEquals(7, defaults.keepDownloads)
+        assertEquals(com.biskyt.mypodplayer.core.queue.PlayOrder.OLDEST_FIRST, defaults.playOrder)
+    }
+
+    @Test
+    fun theEpisodeThatPlaysStaysInItsPlaceAndTheNextOneFollowsIt() = runBlocking {
+        val db = container.db
+        val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val ids = db.episodes().insertAll((1..3).map { episode(show, it) })
+        container.queue.replaceAll(ids)
+        container.queue.startPlaying(db.episodes().get(ids[1])!!)
+        assertEquals(ids, container.queue.ids())
+        assertEquals(ids[2], container.queue.nextAfter(ids[1]))
+        // After the last one, the queue goes on from its top: the episodes above the one played first are not left out.
+        assertEquals(ids[0], container.queue.nextAfter(ids[2]))
+        // Play next goes after the episode that plays, so that it really plays next.
+        val extra = db.episodes().insertAll(listOf(episode(show, 5))).single()
+        container.queue.playNext(db.episodes().get(extra)!!)
+        assertEquals(listOf(ids[0], ids[1], extra, ids[2]), container.queue.ids())
+        container.queue.remove(extra)
+        // An episode from its podcast's page goes to the top.
+        val other = db.episodes().insertAll(listOf(episode(show, 4))).single()
+        container.queue.startPlaying(db.episodes().get(other)!!)
+        assertEquals(listOf(other) + ids, container.queue.ids())
+    }
+
+    @Test
+    fun rebuildKeepsTheEpisodeThatPlaysAtTheTopAndUndoesMoves() = runBlocking {
+        val db = container.db
+        val a = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val b = db.shows().insert(ShowEntity(feedUrl = "https://b.example/rss", title = "B"))
+        val aIds = db.episodes().insertAll((1..3).map { episode(a, it) })
+        val bIds = db.episodes().insertAll((1..2).map { episode(b, it) })
+        // The user's own order: B's older episode first, and A's episodes out of their show's order (newest first).
+        container.queue.replaceAll(listOf(bIds[0], aIds[0], aIds[1], bIds[1], aIds[2]))
+        container.queue.startPlaying(db.episodes().get(aIds[1])!!)
+        container.queue.rebuild()
+        // The episode that plays is at the top. The rest take turns from it, each show newest first. With the same
+        // turn, the shows keep the order of their old places (B was first).
+        assertEquals(listOf(aIds[1], bIds[1], aIds[2], bIds[0], aIds[0]), container.queue.ids())
+        val turns = db.queue().items().map { it.turn }
+        assertEquals(turns.sorted(), turns)
+        assertEquals(true, turns.drop(1).all { it > turns[0] })
+    }
+
+    @Test
+    fun aScanFromTheMenuHasItsOwnLevel() = runBlocking {
+        val db = container.db
+        val show = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))
+        val id = db.episodes().insertAll(listOf(episode(show, 1))).single()
+        container.queue.replaceAll(listOf(id))
+        container.analyse(id, AdSettings.Scan.FULL)
+        val e = db.episodes().get(id)!!
+        assertEquals(AdSettings.Scan.FULL, e.scanLevel)
+        assertEquals(AnalysisState.WAITING, e.analysis)
+        // The backup keeps it, so that the episode's found parts still skip after a restore.
+        assertEquals(AdSettings.Scan.FULL, db.episodes().withState().single { it.id == id }.scanLevel)
+        // A new scan level for the podcast is the user's choice for every episode: "No scan" stops this one's skips too.
+        container.saveShow(show) { it.copy(ads = it.ads.copy(scan = AdSettings.Scan.NONE)) }
+        assertEquals(null, db.episodes().get(id)!!.scanLevel)
+    }
+
+    @Test
+    fun aFileNameExtensionComesFromThePathElseTheType() {
+        assertEquals("mp3", extension("https://cdn.example/show/ep1.mp3?x=1", null))
+        assertEquals("m4a", extension("https://cdn.example/ep.M4A", "audio/mp4"))
+        // A tracking address: the last path part has no extension.
+        assertEquals("mp3", extension("https://dts.podtrac.com/redirect.mp3/host.example.com/ep", "audio/mpeg"))
+        assertEquals("m4a", extension("https://track.example/redirect/host.example/ep", "audio/x-m4a"))
+    }
+
+    @Test
+    fun transcriptsOnThePhoneAreOnByDefault() {
+        // Whisper needs no permission: it reads the downloaded episode, on the phone.
+        assertEquals(true, Settings().whisper)
+    }
+}
+
+class ShowDefaultsTest {
+    @org.junit.Test
+    fun theDefaultsCarryEverySetting() {
+        // A show that differs from the defaults in each setting: the defaults made from it give it back.
+        val show = ShowEntity(
+            feedUrl = "https://a.example/rss",
+            title = "A",
+            playOrder = com.biskyt.mypodplayer.core.queue.PlayOrder.OLDEST_FIRST,
+            priority = 1,
+            autoDownload = false,
+            keepDownloads = 7,
+            speed = 1.5f,
+            ads = com.biskyt.mypodplayer.core.ads.AdSettings(
+                insertion = com.biskyt.mypodplayer.core.ads.AdSettings.Insertion.OFF,
+                scan = com.biskyt.mypodplayer.core.ads.AdSettings.Scan.FULL
+            ),
+        )
+        // The same subscription time: each takes the clock's time, which can move between the two.
+        val plain = ShowEntity(feedUrl = show.feedUrl, title = show.title, subscribedAt = show.subscribedAt)
+        org.junit.Assert.assertEquals(show, ShowDefaults.of(show).applyTo(plain))
+        org.junit.Assert.assertEquals(ShowDefaults(), ShowDefaults.of(plain))
+    }
+}
