@@ -22,7 +22,8 @@ data class ShowDefaults(
         autoDownload = autoDownload,
         keepDownloads = keepDownloads,
         speed = speed,
-        ads = ads,
+        // Each podcast keeps its own skip choices (Podcast Settings › Skip): Settings › Skip is the default for them.
+        ads = ads.copy(skips = show.ads.skips),
     )
 
     companion object {

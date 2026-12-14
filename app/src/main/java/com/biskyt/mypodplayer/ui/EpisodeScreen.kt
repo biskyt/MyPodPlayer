@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.ads.SegmentKind
+import com.biskyt.mypodplayer.core.ads.Skips
 import com.biskyt.mypodplayer.core.ads.Transcript
 import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.EpisodeRow
@@ -60,6 +61,8 @@ import com.biskyt.mypodplayer.ui.theme.CARD_ALPHA
 import com.biskyt.mypodplayer.ui.theme.segmentColour
 import com.biskyt.mypodplayer.work.transcriptFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /**
@@ -78,6 +81,11 @@ fun EpisodeScreen(
 ) {
     val row by remember(episodeId) { container.db.episodes().observeRow(episodeId) }.collectAsState(initial = null)
     val episode by remember(episodeId) { container.db.episodes().observe(episodeId) }.collectAsState(initial = null)
+    val appSkips by remember { container.settings.settings.map { it.skips } }.collectAsState(initial = Skips())
+    val showId = episode?.showId
+    val show by remember(showId) { showId?.let { container.db.shows().observe(it) } ?: flowOf(null) }.collectAsState(initial = null)
+    // Settings › Skip with the podcast's own choice: the Play button counts the adverts only when they are skipped.
+    val skipsAdverts = appSkips.with(show?.ads?.skips).adverts
     val r = row
     // While the row loads, the page shows its Back button. When the episode goes (a refresh removed it), the page closes.
     var loaded by remember(episodeId) { mutableStateOf(false) }
@@ -95,7 +103,7 @@ fun EpisodeScreen(
                 title = { Text(r?.showTitle.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
             )
-            if (r != null) EpisodeDetails(r, episode?.description.orEmpty(), connection, actionsFor(r), onShow)
+            if (r != null) EpisodeDetails(r, episode?.description.orEmpty(), connection, actionsFor(r), onShow, skipsAdverts)
         }
     }
 }
@@ -111,6 +119,8 @@ private fun EpisodeDetails(
     connection: PlayerConnection,
     actions: List<EpisodeAction>,
     onShow: (Long) -> Unit,
+    /** The player skips adverts in this episode: Settings › Skip with the podcast's own choice. */
+    skipsAdverts: Boolean,
 ) {
     var more by remember { mutableStateOf(false) }
     fun action(role: EpisodeAction.Role) = actions.firstOrNull { it.role == role }
@@ -147,7 +157,7 @@ private fun EpisodeDetails(
             modifier = Modifier.fillMaxWidth().padding(top = 20.dp).height(56.dp),
         ) {
             Icon(Icons.Rounded.PlayArrow, null)
-            Text(playLabel(r), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp))
+            Text(playLabel(r, skipsAdverts), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp))
         }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp)) {
             action(EpisodeAction.Role.PLAY_NEXT)?.let { RoundAction(Icons.Rounded.QueuePlayNext, "Play next", onClick = it.run) }
@@ -182,13 +192,15 @@ private fun EpisodeDetails(
 }
 
 /** "Play · 31 min without adverts": the time left, less the adverts and sponsor messages found. */
-private fun playLabel(r: EpisodeRow): String {
+private fun playLabel(r: EpisodeRow, skipsAdverts: Boolean): String {
     val resume = r.positionMs > 0 && !r.played
     val verb = if (resume) "Resume" else "Play"
     val length = r.durationMs ?: return verb
     val from = if (resume) r.positionMs else 0
     // Only the adverts still to come count.
-    val adverts = r.segments.filter { (it.kind == SegmentKind.AD || it.kind == SegmentKind.SPONSOR) && it.endMs > from }
+    val adverts = r.segments.filter {
+        skipsAdverts && (it.kind == SegmentKind.AD || it.kind == SegmentKind.SPONSOR) && it.endMs > from
+    }
     val skipped = adverts.sumOf { it.endMs - maxOf(it.startMs, from) }
     val minutes = ((length - from - skipped) / 60_000).coerceAtLeast(1)
     return if (adverts.isEmpty()) "$verb · $minutes min" else "$verb · $minutes min without adverts"

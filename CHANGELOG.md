@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.5
+- The player skips every found advert, also after a podcast's settings change.
+- Each podcast can turn each kind of skip on or off for itself.
+- Set these in Podcast Settings › Skip.
+- Podcasts set to play their adverts keep playing them.
+
 ## 1.0.4
 - Settings ends with an About section that shows the installed version.
 

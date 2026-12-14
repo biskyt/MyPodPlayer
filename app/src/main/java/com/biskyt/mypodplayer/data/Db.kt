@@ -117,7 +117,7 @@ data class EpisodeEntity(
     val segments: List<Segment> = emptyList(),
     /**
      * The scan level that the user chose in the episode's menu (a light or full scan), in place of the podcast's. The
-     * scan and the skips of this episode use it ([AdSettings.forEpisode]). Null: the podcast's level.
+     * scan of this episode uses it ([AdSettings.forEpisode]). Null: the podcast's level.
      */
     val scanLevel: AdSettings.Scan? = null,
 )
