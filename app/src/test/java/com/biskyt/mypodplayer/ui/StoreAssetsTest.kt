@@ -370,14 +370,14 @@ class StoreAssetsTest {
                     fontSize = 30.sp,
                     color = Color.White
                 )
-                Text("A fair queue of every podcast you follow", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
-                Text("Finds adverts, intros and outros on your phone", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Automatic playlist management by priority", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                Text("Automatic ad detection and skipping, using local AI", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Box(Modifier.width(190.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(166.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 // The middle cover last, so that it is on top.
                 val covers = remember { listOf(SHOWS[0], SHOWS[1], SHOWS[2]).map { coverBitmap(it).asImageBitmap() } }
-                listOf(Triple(covers[0], -56, -8f), Triple(covers[1], 56, 8f), Triple(covers[2], 0, 0f)).forEach { (cover, x, turn) ->
-                    val size = if (x == 0) 116.dp else 92.dp
+                listOf(Triple(covers[0], -48, -8f), Triple(covers[1], 48, 8f), Triple(covers[2], 0, 0f)).forEach { (cover, x, turn) ->
+                    val size = if (x == 0) 104.dp else 82.dp
                     Image(
                         cover,
                         null,
