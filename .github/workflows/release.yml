@@ -1,0 +1,65 @@
+name: Release
+
+# Publishes the GitHub release v<versionName> of main, with the debug APK (the owner, 2026-12-14: "Always release and
+# send me the apk for each new build"). A Claude cloud session cannot make releases itself, so it starts this workflow.
+# The pull request's CI ran the checks and tests on the same code: this workflow only builds the APK.
+# The debug key is in the repository (app/debug.keystore), so each APK installs over the one before.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Start this workflow on main."
+          exit 1
+
+      - uses: actions/checkout@v5
+
+      - name: Version
+        id: version
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: No release for this version yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.version.outputs.version }}" > /dev/null 2>&1; then
+            echo "v${{ steps.version.outputs.version }} has a release already. Bump the version first."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Build the APK
+        run: ./gradlew :app:assembleDebug
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # The notes are the version's own section of CHANGELOG.md.
+          awk -v v="## $VERSION" '$0 == v {f = 1; next} /^## / {if (f) exit} f' CHANGELOG.md > notes.md
+          test -s notes.md
+          cp app/build/outputs/apk/debug/app-debug.apk "MyPodPlayer-$VERSION.apk"
+          gh release create "v$VERSION" "MyPodPlayer-$VERSION.apk" --target "$GITHUB_SHA" \
+            --title "MyPodPlayer $VERSION" --notes-file notes.md
