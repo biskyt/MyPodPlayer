@@ -335,8 +335,8 @@ private fun rememberEpisodeActions(
                     // Both levels, whatever the podcast's scan level (the owner, 2026-12-14). The episode keeps the
                     // level for its skips. A light scan is the episode page's round Scan, and a full scan is in More.
                     listOf(
-                        Triple("Light scan", AdSettings.Scan.LIGHT, EpisodeAction.Role.SCAN),
-                        Triple("Full scan", AdSettings.Scan.FULL, EpisodeAction.Role.OTHER),
+                        Triple("Scan for ads: light", AdSettings.Scan.LIGHT, EpisodeAction.Role.SCAN),
+                        Triple("Scan for ads: full", AdSettings.Scan.FULL, EpisodeAction.Role.OTHER),
                     ).forEach { (label, level, role) ->
                         add(
                             EpisodeAction(label, role) {

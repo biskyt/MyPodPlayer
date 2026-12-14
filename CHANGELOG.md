@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.1
+- An episode's menu names its scans "Scan for ads: light" and "Scan for ads: full".
+
 ## 1.0.0
 - Each podcast has a priority from 1 to 5: higher priorities play more often.
 - "Always next" keeps a podcast's new episodes at the top of Up next.
