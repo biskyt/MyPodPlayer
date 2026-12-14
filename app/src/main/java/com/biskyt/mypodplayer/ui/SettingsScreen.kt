@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.work.WorkManager
 import com.biskyt.mypodplayer.AppContainer
+import com.biskyt.mypodplayer.BuildConfig
 import com.biskyt.mypodplayer.analysis.ModelFiles
 import com.biskyt.mypodplayer.analysis.TextLog
 import com.biskyt.mypodplayer.core.schedule.DailyTime
@@ -183,6 +184,9 @@ fun SettingsScreen(container: AppContainer) {
                 LinkRow("Export your podcasts (OPML)") { opmlOut.launch("MyPodPlayer.opml") }
             }
             Hint("Search and top podcasts use your phone's country: ${s.country}.")
+
+            // The owner, 2026-12-14: to tell which build is installed.
+            Group("About") { InfoRow("Version", versionText()) }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -442,3 +446,6 @@ private fun StorageRows(container: AppContainer) {
     InfoRow("Speech model", size(u.speechModel))
     InfoRow("Other (pictures, the app's data)", size(u.other))
 }
+
+/** This build's version, as its release names it, and its build number: "1.0.4 (build 5)". */
+internal fun versionText() = "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"

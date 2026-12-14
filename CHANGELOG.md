@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.4
+- Settings ends with an About section that shows the installed version.
+
 ## 1.0.3
 - No podcast plays twice in a row while others have episodes in Up next.
 - Going back 3 seconds after a pause is on by default.
