@@ -54,6 +54,7 @@ import com.biskyt.mypodplayer.analysis.ModelFiles
 import com.biskyt.mypodplayer.analysis.TextLog
 import com.biskyt.mypodplayer.core.schedule.DailyTime
 import com.biskyt.mypodplayer.data.AnalysisState
+import com.biskyt.mypodplayer.data.PAUSE_BACK_MS
 import com.biskyt.mypodplayer.data.Settings
 import com.biskyt.mypodplayer.importer.ImportReport
 import com.biskyt.mypodplayer.importer.OpmlFiles
@@ -152,6 +153,11 @@ fun SettingsScreen(container: AppContainer) {
                 StepperRow("Skip forward", s.skipForwardSeconds, 5..120, label = {
                     "$it s"
                 }) { v -> update { it.copy(skipForwardSeconds = v) } }
+                SwitchRow(
+                    "Go back ${PAUSE_BACK_MS / 1000} seconds after a pause",
+                    s.backOnPause,
+                    "Also after a call or when the headphones come out.",
+                ) { on -> update { it.copy(backOnPause = on) } }
             }
 
             Group("Downloads") {

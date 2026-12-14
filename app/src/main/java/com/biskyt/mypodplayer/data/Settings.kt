@@ -31,6 +31,8 @@ data class Settings(
     val deletePlayed: Boolean = true,
     val skipBackSeconds: Int = 10,
     val skipForwardSeconds: Int = 30,
+    /** After a pause, the player goes back [PAUSE_BACK_MS], so that the next play starts with the last words again (the owner, 2026-12-14). */
+    val backOnPause: Boolean = false,
     val speed: Float = 1f,
     /** Make transcripts on the phone with Whisper, for podcasts with no transcript in their feed. */
     val whisper: Boolean = true,
@@ -53,6 +55,9 @@ data class Settings(
     /** How often the app makes a backup by itself (the owner, 2026-12-13). */
     val backupEvery: BackupSchedule = BackupSchedule.DAILY,
 )
+
+/** How far the player goes back after a pause, with [Settings.backOnPause] on. */
+const val PAUSE_BACK_MS = 3_000L
 
 enum class BackupSchedule(val days: Int) { OFF(0), DAILY(1), WEEKLY(7) }
 
@@ -81,6 +86,7 @@ private object Keys {
     val whisper = booleanPreferencesKey("whisper")
     val showDefaults = stringPreferencesKey("show_defaults")
     val skipBleep = booleanPreferencesKey("skip_bleep")
+    val backOnPause = booleanPreferencesKey("back_on_pause")
     val skipAdverts = booleanPreferencesKey("skip_adverts")
     val skipIntros = booleanPreferencesKey("skip_intros")
     val skipOutros = booleanPreferencesKey("skip_outros")
@@ -93,7 +99,7 @@ private object Keys {
     /** The names of every setting that this build has: a restore takes only these. Add each new key here. */
     val names = listOf(
         hour, minute, wifi, charging, deletePlayed, back, forward, speed, whisper, showDefaults, skipBleep, skipAdverts,
-        skipIntros, skipOutros, skipPromos, hidePlayed, keepTranscripts, backupEvery,
+        skipIntros, skipOutros, skipPromos, hidePlayed, keepTranscripts, backupEvery, backOnPause,
     ).map { it.name }.toSet()
 
     /** Keys of settings that are gone or renamed: skip back's old key, the speech model, the NPU flag, the old Whisper switch and the country (the phone's own, read each time). */
@@ -156,6 +162,7 @@ private fun read(p: Preferences): Settings {
         // The phone's country, read each time: the user does not choose it (Settings says which it is).
         country = Settings().country,
         skipBleep = p[Keys.skipBleep] ?: d.skipBleep,
+        backOnPause = p[Keys.backOnPause] ?: d.backOnPause,
         skips = readSkips(p),
         hidePlayed = p[Keys.hidePlayed] ?: d.hidePlayed,
         keepTranscripts = p[Keys.keepTranscripts] ?: d.keepTranscripts,
@@ -186,6 +193,7 @@ private fun write(p: MutablePreferences, new: Settings) {
     save(Keys.speed) { it.speed }
     save(Keys.whisper) { it.whisper }
     save(Keys.skipBleep) { it.skipBleep }
+    save(Keys.backOnPause) { it.backOnPause }
     save(Keys.skipAdverts) { it.skips.adverts }
     save(Keys.skipIntros) { it.skips.intros }
     save(Keys.skipOutros) { it.skips.outros }

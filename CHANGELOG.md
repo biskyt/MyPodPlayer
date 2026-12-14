@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+- Playback can go back 3 seconds after each pause.
+- Turn it on in Settings › Playback.
+
 ## 1.0.1
 - Everything in Up next is downloaded: Play next downloads the episode first.
 - A play from a podcast's episode list is a preview, outside Up next.
