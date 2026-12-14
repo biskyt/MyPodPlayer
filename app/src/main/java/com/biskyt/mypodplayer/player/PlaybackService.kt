@@ -32,6 +32,7 @@ import com.biskyt.mypodplayer.core.ads.SkipReport
 import com.biskyt.mypodplayer.core.ads.Skips
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeEntity
+import com.biskyt.mypodplayer.data.PAUSE_BACK_MS
 import com.biskyt.mypodplayer.data.Settings
 import com.biskyt.mypodplayer.data.ShowEntity
 import com.google.common.collect.ImmutableList
@@ -61,6 +62,18 @@ object PlaybackEvents {
     val notDownloaded: SharedFlow<Long> = refused
 }
 
+/**
+ * True for a pause after which the player goes back a little (Settings › Go back 3 seconds after a pause): the user's
+ * pause, a call or another app (audio focus), or headphones that come out. Not the end of an episode.
+ */
+fun goesBackAfter(pauseReason: Int) = when (pauseReason) {
+    Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+    Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS,
+    Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY,
+    -> true
+    else -> false
+}
+
 /** The episode's id, which is the media item's id. */
 val MediaItem.episodeId: Long? get() = mediaId.toLongOrNull()
 
@@ -87,6 +100,7 @@ class PlaybackService : MediaLibraryService() {
     private var backMs = Settings().skipBackSeconds * 1000L
     private var forwardMs = Settings().skipForwardSeconds * 1000L
     private var bleep = true
+    private var backOnPause = false
 
     /** A segment that the user went back into after a skip: not skipped again in this play. */
     private val allowed = mutableSetOf<Segment>()
@@ -108,6 +122,16 @@ class PlaybackService : MediaLibraryService() {
         exo.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) scope.launch { finished() }
+            }
+
+            // Before onIsPlayingChanged, so that the saved place is the one after the move back.
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && goesBackAfter(reason)) backAfterPause()
+            }
+
+            // A call, or another app that plays for a short time: the player waits with playWhenReady still true.
+            override fun onPlaybackSuppressionReasonChanged(reason: Int) {
+                if (reason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) backAfterPause()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -132,6 +156,7 @@ class PlaybackService : MediaLibraryService() {
                 forwardMs = s.skipForwardSeconds * 1000L
                 bleep = s.skipBleep
                 skips = s.skips
+                backOnPause = s.backOnPause
             }
         }
         session = MediaLibrarySession.Builder(this, SkipPlayer(), Callback()).setSessionActivity(openApp()).build()
@@ -294,14 +319,32 @@ class PlaybackService : MediaLibraryService() {
         currentShow = show
         ads = show?.ads ?: NO_SCAN
         // Read here too: the settings' first value can come after a headset's play starts the service.
-        skips = c.settings.current().skips
-        exo.playbackParameters = exo.playbackParameters.withSpeed(show?.speed ?: c.settings.current().speed)
+        val settings = c.settings.current()
+        skips = settings.skips
+        backOnPause = settings.backOnPause
+        exo.playbackParameters = exo.playbackParameters.withSpeed(show?.speed ?: settings.speed)
         // An analysis can finish while the episode plays: its parts then count at once.
         follow = scope.launch {
             c.db.episodes().observe(episode.id).collect { e ->
                 if (e != null && e.id == current?.id) current = e
             }
         }
+    }
+
+    /** The parts of [episode] that the player skips: by its show's choices, or the scan level chosen for it. */
+    private fun skippable(episode: EpisodeEntity) = ads.forEpisode(episode.scanLevel).skippable(episode.segments)
+
+    /**
+     * Settings › Go back 3 seconds after a pause: moves the place back [PAUSE_BACK_MS]. Not into a part that the player
+     * skipped on the way (it would play), and not to 0, which is not saved as a place. The skip log does not record it.
+     */
+    private fun backAfterPause() {
+        if (!backOnPause || exo.playbackState == Player.STATE_ENDED) return
+        val at = exo.currentPosition
+        val back = (at - PAUSE_BACK_MS).coerceAtLeast(1)
+        val skipped = current?.let(::skippable).orEmpty()
+            .firstOrNull { it.kind in skips.kinds && back in it.startMs until it.endMs && at >= it.endMs }
+        exo.seekTo(skipped?.endMs ?: back)
     }
 
     /** While playing: skips the parts to skip, and saves the place every [SAVE_EVERY] checks. */
@@ -312,7 +355,7 @@ class PlaybackService : MediaLibraryService() {
             val episode = current ?: continue
             if (++ticks % SAVE_EVERY == 0) savePlace()
             val position = exo.currentPosition
-            val segment = Segments.skipAt(ads.forEpisode(episode.scanLevel).skippable(episode.segments), position, skips.kinds)
+            val segment = Segments.skipAt(skippable(episode), position, skips.kinds)
             if (segment != null && allowed.add(segment)) {
                 exo.seekTo(segment.endMs)
                 if (bleep) SkipSound.play(segment.kind)

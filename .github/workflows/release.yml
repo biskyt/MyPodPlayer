@@ -37,10 +37,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "v${{ steps.version.outputs.version }}" > /dev/null 2>&1; then
+          # A missing release answers 404. Any other failure stops here, so that it is not taken as "no release".
+          if out=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v${{ steps.version.outputs.version }}" 2>&1); then
             echo "v${{ steps.version.outputs.version }} has a release already. Bump the version first."
             exit 1
           fi
+          echo "$out" | grep -q "Not Found" || { echo "$out"; exit 1; }
 
       - uses: actions/setup-java@v5
         with:

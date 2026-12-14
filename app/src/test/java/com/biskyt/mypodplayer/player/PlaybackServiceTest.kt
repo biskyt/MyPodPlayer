@@ -48,6 +48,35 @@ class PlaybackServiceTest {
         assertEquals(1, player.mediaItemCount)
     }
 
+    /** With "Go back 3 seconds after a pause" on (the owner, 2026-12-14), a pause moves the place 3 s back. */
+    @Test
+    fun aPauseGoesBackThreeSecondsWhenAsked() {
+        val app = ApplicationProvider.getApplicationContext<PodApp>()
+        fun pausedAt(on: Boolean) = withService { service ->
+            kotlinx.coroutines.runBlocking { app.container.settings.update { it.copy(backOnPause = on) } }
+            val player = service.session!!.player
+            val file = File.createTempFile("silence", ".wav").apply { writeBytes(silentWav(60)) }
+            player.setMediaItem(MediaItem.fromUri(file.toURI().toString()))
+            player.prepare()
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+            player.seekTo(20_000)
+            player.play()
+            player.pause()
+            player.currentPosition
+        }
+        assertEquals(17_000L, pausedAt(on = true))
+        assertEquals(20_000L, pausedAt(on = false))
+    }
+
+    /** The pauses that go back: the user's, a lost audio focus and headphones that come out. Not the end of an episode. */
+    @Test
+    fun theReasonsToGoBack() {
+        assertTrue(goesBackAfter(Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST))
+        assertTrue(goesBackAfter(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS))
+        assertTrue(goesBackAfter(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY))
+        assertTrue(!goesBackAfter(Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM))
+    }
+
     /** The headset's play button after a long break starts the player through Media3's receiver. */
     @Test
     fun aMediaButtonCanStartThePlayer() {
