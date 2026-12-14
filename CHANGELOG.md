@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.7
+- The app is now signed with its own release key.
+- Back up first, uninstall the old app once, then install this one and restore.
+
 ## 1.0.6
 - A podcast's skip choices say "App default" in place of "As in Settings".
 

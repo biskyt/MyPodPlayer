@@ -1,9 +1,10 @@
 name: Release
 
-# Publishes the GitHub release v<versionName> of main, with the debug APK (the owner, 2026-12-14: "Always release and
+# Publishes the GitHub release v<versionName> of main, with the release APK (the owner, 2026-12-14: "Always release and
 # send me the apk for each new build"). A Claude cloud session cannot make releases itself, so it starts this workflow.
 # The pull request's CI ran the checks and tests on the same code: this workflow only builds the APK.
-# The debug key is in the repository (app/debug.keystore), so each APK installs over the one before.
+# The APK is signed with the owner's key (the secrets RELEASE_KEYSTORE_2_BASE64 and RELEASE_KEYSTORE_2_PASSWORD, since
+# 1.0.7), so each one installs over the one before. With no key, the workflow stops: it never releases with another key.
 on:
   workflow_dispatch:
 
@@ -51,8 +52,60 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
+      # As MyTVLauncher's release does: only the keystore and its password are needed. The key password is the keystore's
+      # (keytool uses one password for both), and the alias is the keystore's only key, read with keytool.
+      - name: Set up the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_2_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_2_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::RELEASE_KEYSTORE_2_BASE64 and RELEASE_KEYSTORE_2_PASSWORD must be set: a release is signed only with the owner's key."
+            exit 1
+          fi
+          # A secret pasted with a newline at its end: the newline is not part of the password.
+          KEYSTORE_PASSWORD=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          # The keystore's keys (names only, no passwords). A clear message here, in place of Gradle's "Failed to read key".
+          listing=$(keytool -list -keystore "$RUNNER_TEMP/release.keystore" -storepass "$KEYSTORE_PASSWORD" 2>&1 || true)
+          aliases=$(printf '%s\n' "$listing" | sed -n 's/^\([^,]*\), .*PrivateKeyEntry.*$/\1/p')
+          if [ -z "$aliases" ]; then
+            printf '%s\n' "$listing" | grep -v '^Picked up' | head -5
+            echo "::error::The keystore did not open with RELEASE_KEYSTORE_2_PASSWORD, or it holds no key."
+            exit 1
+          fi
+          if [ "$(printf '%s\n' "$aliases" | wc -l)" -ne 1 ]; then
+            echo "::error::The keystore holds more than one key: $(printf '%s ' $aliases)"
+            exit 1
+          fi
+          if ! keytool -certreq -alias "$aliases" -keystore "$RUNNER_TEMP/release.keystore" \
+            -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_PASSWORD" > /dev/null 2>&1; then
+            echo "::error::The key did not open with RELEASE_KEYSTORE_2_PASSWORD."
+            exit 1
+          fi
+          {
+            echo "MYPODPLAYER_KEYSTORE=$RUNNER_TEMP/release.keystore"
+            echo "MYPODPLAYER_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "MYPODPLAYER_KEY_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "MYPODPLAYER_KEY_ALIAS=$aliases"
+          } >> "$GITHUB_ENV"
+
       - name: Build the APK
-        run: ./gradlew :app:assembleDebug
+        run: ./gradlew :app:assembleRelease
+
+      # The certificate that signed the APK (no secrets). Its SHA-256 stays the same from release to release. The APK has
+      # only v2 and v3 signatures (minSdk 26), which apksigner reads and keytool does not.
+      - name: Check the signature
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          certs=$("$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk)
+          printf '%s\n' "$certs" | grep -E 'certificate DN|certificate SHA-256'
+          printf '%s\n' "$certs" | grep -q 'certificate SHA-256 digest'
+
+      # Also after a failed build: the decoded key does not stay on the runner.
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
 
       - name: Publish the release
         env:
@@ -62,6 +115,6 @@ jobs:
           # The notes are the version's own section of CHANGELOG.md.
           awk -v v="## $VERSION" '$0 == v {f = 1; next} /^## / {if (f) exit} f' CHANGELOG.md > notes.md
           test -s notes.md
-          cp app/build/outputs/apk/debug/app-debug.apk "MyPodPlayer-$VERSION.apk"
+          cp app/build/outputs/apk/release/app-release.apk "MyPodPlayer-$VERSION.apk"
           gh release create "v$VERSION" "MyPodPlayer-$VERSION.apk" --target "$GITHUB_SHA" \
             --title "MyPodPlayer $VERSION" --notes-file notes.md

@@ -42,6 +42,11 @@ jobs:
       - name: Unit and Robolectric tests
         run: ./gradlew :core:test :app:testDebugUnitTest
 
+      # Releases are minified (R8). A library whose native code finds Java classes by name needs a keep rule, and a
+      # missing one shows only in a release build. Without the release secrets, this build uses the debug key.
+      - name: Minified release build
+        run: ./gradlew :app:assembleRelease
+
       - uses: actions/upload-artifact@v6
         if: always()
         with:
