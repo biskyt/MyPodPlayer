@@ -70,6 +70,8 @@ data class AppBackup(
         val segments: List<Segment> = emptyList(),
         /** The scan level that the user chose for this episode, which its found parts skip by. */
         val scan: AdSettings.Scan? = null,
+        /** The size of the file in which [segments] were found: a new download of this size keeps them. */
+        val bytes: Long? = null,
         val title: String? = null,
         val audioUrl: String? = null,
         val publishedAt: Long? = null,
@@ -128,7 +130,7 @@ data class AppBackup(
                 val whole = e.id in inQueue || e.positionMs > 0
                 Episode(
                     guid = e.guid, played = e.played, positionMs = e.positionMs, playedAt = e.playedAt,
-                    deleted = e.download == DownloadState.REMOVED, segments = e.segments, scan = e.scanLevel,
+                    deleted = e.download == DownloadState.REMOVED, segments = e.segments, scan = e.scanLevel, bytes = e.scannedBytes,
                     title = e.title.takeIf { whole }, audioUrl = e.audioUrl.takeIf { whole },
                     publishedAt = e.publishedAt.takeIf { whole }, durationMs = e.durationMs.takeIf { whole },
                 )
@@ -212,6 +214,7 @@ data class AppBackup(
             segments = e.segments.ifEmpty { ours.segments },
             analysis = if (e.segments.isNotEmpty()) AnalysisState.DONE else ours.analysis,
             scanLevel = e.scan ?: ours.scanLevel,
+            scannedBytes = if (e.segments.isNotEmpty()) e.bytes else ours.scannedBytes,
         )
     }
 }

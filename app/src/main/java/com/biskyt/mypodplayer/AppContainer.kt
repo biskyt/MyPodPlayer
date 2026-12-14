@@ -10,6 +10,7 @@ import com.biskyt.mypodplayer.analysis.WhisperFiles
 import com.biskyt.mypodplayer.analysis.WhisperTranscriber
 import com.biskyt.mypodplayer.backup.AppBackup
 import com.biskyt.mypodplayer.core.ads.AdSettings
+import com.biskyt.mypodplayer.core.ads.SegmentSource
 import com.biskyt.mypodplayer.core.queue.CatchUp
 import com.biskyt.mypodplayer.data.AdCheck
 import com.biskyt.mypodplayer.data.AnalysisState
@@ -148,11 +149,26 @@ class AppContainer(
      * After a download: the scan starts if the show wants it. The episode is in the queue already, from its start.
      * No download is deleted here: the user's own downloads stay, and played downloads go when they are played
      * (Settings › Delete played downloads).
+     *
+     * An episode that has found parts already (a restore, or a new download of it) needs no heavy scan when they still
+     * fit (the owner, 2026-12-14): the same file (the same size) keeps them as they are. A show on "Detect" whose old
+     * scan had a compare compares only, and the parts move with the new file's inserted adverts ([ShowTime]). Else the
+     * file is scanned again.
      */
     suspend fun downloaded(episodeId: Long) {
         val episode = db.episodes().get(episodeId) ?: return
         val show = db.shows().get(episode.showId) ?: return
-        if (show.ads.forEpisode(episode.scanLevel).scans) analyse(episodeId)
+        val found = episode.segments.any { it.source != SegmentSource.USER }
+        val compared = episode.segments.any { it.source == SegmentSource.COMPARE }
+        when {
+            found && episode.scannedBytes == episode.downloadedBytes -> return
+            // Only parts from a scan with a compare: without one, the old file's inserted adverts are not known.
+            compared && show.ads.insertion == AdSettings.Insertion.DETECT -> {
+                db.episodes().setMoveMarkers(episodeId)
+                analyse(episodeId)
+            }
+            show.ads.forEpisode(episode.scanLevel).scans -> analyse(episodeId)
+        }
     }
 
     /**

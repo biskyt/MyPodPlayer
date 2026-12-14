@@ -20,8 +20,10 @@ import com.biskyt.mypodplayer.analysis.ModelNotReady
 import com.biskyt.mypodplayer.analysis.WhisperFiles
 import com.biskyt.mypodplayer.backup.AppBackup
 import com.biskyt.mypodplayer.backup.BackupFiles
+import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.ads.SegmentSource
 import com.biskyt.mypodplayer.core.ads.Segments
+import com.biskyt.mypodplayer.core.ads.ShowTime
 import com.biskyt.mypodplayer.core.ads.Transcript
 import com.biskyt.mypodplayer.core.schedule.DailyTime
 import com.biskyt.mypodplayer.data.AnalysisState
@@ -190,7 +192,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             if (!part.renameTo(file)) error("Could not save the file")
             sizeFile(part).delete()
-            c.db.episodes().setDownloaded(id, bytes, file.path)
+            // The file's own length: a resumed download's copy can count only the part that it added.
+            c.db.episodes().setDownloaded(id, file.length().takeIf { it > 0 } ?: bytes, file.path)
             c.downloaded(id)
             Result.success()
         } catch (e: CancellationException) {
@@ -343,8 +346,13 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             var lastStep = ""
             // The speech test and a scan take turns with the NPU and the processor.
             val outcome = c.transcriptGate.withLock {
-                // A scan started from the episode's menu has its own level.
-                c.analyzer.analyse(episode, show.copy(ads = show.ads.forEpisode(episode.scanLevel))) { step, done ->
+                // Parts to move to a new download: only the compare runs. A scan from the episode's menu has its own level.
+                val ads = if (episode.moveMarkers) {
+                    show.ads.copy(insertion = AdSettings.Insertion.DETECT, scan = AdSettings.Scan.NONE)
+                } else {
+                    show.ads.forEpisode(episode.scanLevel)
+                }
+                c.analyzer.analyse(episode, show.copy(ads = ads)) { step, done ->
                     // Each save makes the lists read again: at most once a second, and always at a new step.
                     if (throttle.due(force = step != lastStep)) {
                         lastStep = step
@@ -357,9 +365,14 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             outcome.transcript?.takeIf { c.settings.current().keepTranscripts }?.let { cues ->
                 withContext(Dispatchers.IO) { transcriptFile(applicationContext, id).writeText(Transcript.toVtt(cues)) }
             }
-            // Segments that the user marked stay, merged with the found ones.
-            val kept = episode.segments.filter { it.source == SegmentSource.USER }
-            c.db.episodes().setSegments(id, Segments.merge(outcome.segments + kept), outcome.notes.joinToString("\n").ifEmpty { null })
+            val segments = if (episode.moveMarkers) {
+                // The old parts move to this file's places, with its own inserted adverts (also the user's marks).
+                ShowTime.remap(episode.segments, outcome.segments)
+            } else {
+                // Segments that the user marked stay, merged with the found ones.
+                Segments.merge(outcome.segments + episode.segments.filter { it.source == SegmentSource.USER })
+            }
+            c.db.episodes().setSegments(id, segments, outcome.notes.joinToString("\n").ifEmpty { null }, episode.downloadedBytes)
         } catch (e: CancellationException) {
             // The scan waits again, unless the user stopped all scans (then it is not RUNNING any more).
             withContext(NonCancellable) { c.db.episodes().scanWaitsAgain(id) }
