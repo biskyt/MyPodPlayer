@@ -48,7 +48,7 @@ class QueuePlannerTest {
         // Each time an episode plays, a new priority 1 episode comes in. The low one still plays soon.
         var plays = 0
         while (q.first().episodeId != low) {
-            q = QueuePlanner.insert(q.drop(1), QueueItem(nextId++, id('H')), rules, now = q.first().turn).queue
+            q = QueuePlanner.insert(q.drop(1), QueueItem(nextId++, id('H')), rules, now = q.first()).queue
             plays++
             assertTrue("waited $plays plays", plays <= 8)
         }
@@ -73,7 +73,7 @@ class QueuePlannerTest {
         // A plays, so the current turn is A's: B and C have the same turn.
         val q = build("ABC")
         val playing = q.first()
-        val rest = QueuePlanner.insert(q.drop(1), QueueItem(nextId++, id('N')), rules, now = playing.turn).queue
+        val rest = QueuePlanner.insert(q.drop(1), QueueItem(nextId++, id('N')), rules, now = playing).queue
         assertEquals("NBC", shows(rest))
     }
 
@@ -120,10 +120,41 @@ class QueuePlannerTest {
 
     @Test
     fun rebuildTakesTurnsFromTheEpisodeThatPlays() {
-        // The episode that plays has turn 400: every rebuilt turn comes after it, each show's first one step on.
-        val rebuilt = QueuePlanner.rebuild(build("ABAB"), rank = { it.toInt() }, rules = rules, now = 400)
-        assertEquals(listOf(440L, 440L, 480L, 480L), rebuilt.map { it.turn })
+        // The episode that plays (another show's) has turn 400: each show's first episode starts at the current turn,
+        // and its next one is one step on.
+        val playing = QueueItem(nextId++, id('Z'), turn = 400)
+        val rebuilt = QueuePlanner.rebuild(build("ABAB"), rank = { it.toInt() }, rules = rules, now = playing)
+        assertEquals(listOf(400L, 400L, 440L, 440L), rebuilt.map { it.turn })
         assertEquals("ABAB", shows(rebuilt))
+    }
+
+    /** A show whose episode played last waits its step before it comes back, also with nothing left in the queue. */
+    @Test
+    fun aShowThatJustPlayedWaitsItsStep() {
+        val rules = { show: Long -> ShowRule(if (show == id('R')) 2 else 3, lastTurn = if (show == id('R')) 400L else null) }
+        val playing = QueueItem(nextId++, id('F'), turn = 400)
+        val q = QueuePlanner.insertAll(
+            emptyList(),
+            listOf(QueueItem(nextId++, id('R')), QueueItem(nextId++, id('A'))),
+            rules,
+            playing
+        ).queue
+        assertEquals(listOf(id('A'), id('R')), q.map { it.showId })
+        assertEquals(400L + Priorities.step(2), q.last().turn)
+    }
+
+    /**
+     * The episode that plays counts as its show's turn (the owner, 2026-12-15): a priority 2 show that plays now waits
+     * for the priority 3 shows' turns before it plays again.
+     */
+    @Test
+    fun thePlayingEpisodeCountsAsItsShowsTurn() {
+        priorities = mapOf('R' to 2, 'W' to 1)
+        val playing = QueueItem(nextId++, id('R'), turn = 400)
+        val rebuilt = QueuePlanner.rebuild(build("RWABC"), rank = { it.toInt() }, rules = rules, now = playing)
+        val shows = shows(rebuilt)
+        assertTrue(shows, shows.indexOf('R') > shows.indexOf('A'))
+        assertTrue(shows, shows.indexOf('R') > shows.indexOf('C'))
     }
 
     @Test
@@ -149,11 +180,14 @@ class QueuePlannerTest {
 
     @Test
     fun noShowPlaysTwiceInARowWhileOthersHaveEpisodes() {
-        // H (priority 1) has four turns before the three priority 5 shows have one each. Spread, each of them comes
-        // between two of H's, and they take turns. H's last one is next to nothing of its own.
+        // Every show starts at the current turn, so the priority 5 shows come in after H's first episode (the owner,
+        // 2026-12-15: every show gets its turn).
         priorities = mapOf('H' to 1, 'A' to 5, 'B' to 5, 'C' to 5)
-        val q = build("HHHHABC")
-        assertEquals("HHHHABC", shows(q))
+        assertEquals("HABCHHH", shows(build("HHHHABC")))
+        // A queue where H (priority 1) has four turns before the three priority 5 shows. Spread, each of them comes
+        // between two of H's, and they take turns. H's last one is next to nothing of its own.
+        val q = listOf(0L, 15L, 30L, 45L).mapIndexed { i, t -> QueueItem(i + 1L, id('H'), t) } +
+            "ABC".mapIndexed { i, c -> QueueItem(i + 5L, id(c), 120) }
         val spread = QueuePlanner.spread(q, rules)
         assertEquals("HAHBHCH", shows(spread))
         // Still in turn order, and nothing moved down more than its own show's episodes let it.

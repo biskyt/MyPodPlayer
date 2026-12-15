@@ -372,7 +372,7 @@ class AppContainer(
         }
         val showIds = episodes.map { it.showId }.distinct()
         if (played) {
-            queue.removeAll(ids)
+            queue.removePlayed(ids)
             // A download that the user deleted stays REMOVED. Any other gets its files deleted, also a failed one's part.
             if (settings.current().deletePlayed) {
                 episodes.filter { it.download != DownloadState.REMOVED }.forEach { deleteDownload(it.id) }

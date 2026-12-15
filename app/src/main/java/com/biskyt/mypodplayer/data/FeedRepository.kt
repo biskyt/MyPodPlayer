@@ -72,8 +72,9 @@ class FeedRepository(
         val feed = fetch(url)
         val show = db.shows().get(showId)?.copy(feedUrl = url.trim()) ?: return
         db.shows().update(show)
-        val news = save(showId, feed)
-        queue.addNew(news.sortedBy { it.publishedAt })
+        // Only listed (the owner, 2026-12-15): the new feed's whole back catalogue must not go into Up next. The top-up
+        // below keeps the show's usual downloads.
+        save(showId, feed)
         onQueued(setOf(showId))
     }
 

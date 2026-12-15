@@ -183,7 +183,7 @@ class Whisper(private val model: WhisperModel, private val text: WhisperText) {
         while (offset < pcm.size - MIN_SAMPLES) {
             val window = pcm.copyOfRange(offset, minOf(pcm.size, offset + LogMel.SAMPLES))
             val (tokens, full) = decode(window)
-            val segments = segments(tokens)
+            val (segments, rest) = segments(tokens)
             for (s in segments) {
                 if (s.text.isNotBlank()) {
                     cues +=
@@ -198,6 +198,15 @@ class Whisper(private val model: WhisperModel, private val text: WhisperText) {
             // window that ran out of tokens ([full]) did not hear its end: it goes on from its last whole segment.
             val lastEnd = segments.lastOrNull()?.endSamples ?: 0
             val fromLast = lastEnd > 0 && window.size == LogMel.SAMPLES && (full || lastEnd > LogMel.SAMPLES / 2)
+            if (!fromLast) {
+                // The next window starts after this one: words with no closing time mark are this window's last cue,
+                // to its end. Before, they were dropped, and the phone's transcript lost 30 s (the owner, 2026-12-15).
+                // Not a run of repeats that filled the decoder's steps: Whisper loops now and then.
+                rest?.takeIf { (from, words) -> from < window.size && !(full && repeats(words)) }?.let { (from, words) ->
+                    cues +=
+                        Cue(startMs + (offset + from) * 1000L / LogMel.RATE, startMs + (offset + window.size) * 1000L / LogMel.RATE, words)
+                }
+            }
             offset += if (fromLast) lastEnd else window.size
             progress((offset.toFloat() / pcm.size).coerceAtMost(1f))
         }
@@ -224,10 +233,14 @@ class Whisper(private val model: WhisperModel, private val text: WhisperText) {
 
     private class Segment(val startSamples: Int, val endSamples: Int, val text: String)
 
-    /** The segments between pairs of time marks. Text after the last mark (cut off by the window) is left for the next window. */
-    private fun segments(tokens: List<Int>): List<Segment> {
+    /**
+     * The segments between pairs of time marks, and the words after the last pair (cut off by the window, or with no
+     * closing mark) with where they start, or null when there are none.
+     */
+    private fun segments(tokens: List<Int>): Pair<List<Segment>, Pair<Int, String>?> {
         val out = mutableListOf<Segment>()
         var start: Int? = null
+        var lastMark = 0
         val words = mutableListOf<Int>()
         for (t in tokens) {
             if (!numbers.isTime(t)) {
@@ -235,6 +248,7 @@ class Whisper(private val model: WhisperModel, private val text: WhisperText) {
                 continue
             }
             val at = (numbers.seconds(t) * LogMel.RATE).toInt()
+            lastMark = at
             val s = start
             if (s != null && words.isNotEmpty()) {
                 out += Segment(s, at, text.text(words))
@@ -244,7 +258,14 @@ class Whisper(private val model: WhisperModel, private val text: WhisperText) {
                 start = at
             }
         }
-        return out
+        val rest = text.text(words).takeIf { it.isNotBlank() }?.let { (start ?: lastMark) to it }
+        return out to rest
+    }
+
+    /** True when fewer than half of the words differ: a decoder that loops ("you you you"). */
+    private fun repeats(words: String): Boolean {
+        val all = words.lowercase().split(' ').filter { it.isNotBlank() }
+        return all.size >= MIN_REPEATS && all.toSet().size * 2 < all.size
     }
 
     private fun argmax(a: FloatArray): Int {
@@ -254,6 +275,9 @@ class Whisper(private val model: WhisperModel, private val text: WhisperText) {
     }
 
     private companion object {
+        /** Fewer words than this are never counted as a loop. */
+        const val MIN_REPEATS = 8
+
         /** The most tokens in one 30 s window (Whisper's own limit). */
         const val MAX_TOKENS = 224
 
