@@ -71,8 +71,11 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
         // Only shows with sync on: everything in Up next downloads (the top-up after a check starts the downloads).
         val shows = episodes.map { it.showId }.distinct().mapNotNull { db.shows().get(it) }.filter { it.autoDownload }
         val oldestFirst = shows.filter { it.playOrder == PlayOrder.OLDEST_FIRST }
-        val newestFirst = (shows - oldestFirst.toSet()).map { it.id }.toSet()
-        insert(episodes.filter { !it.played && it.showId in newestFirst }.map { QueueItem(it.id, it.showId) })
+        // Each takes its show's first place, as a download does: a new episode plays before the show's older ones
+        // (the owner, 2026-12-15: a new episode stayed behind its show's older one until a rebuild).
+        val new = episodes.filter { !it.played }.map { it.id }.toSet()
+        val added = addInShowOrder(shows - oldestFirst.toSet()) { new }
+        if (added.isNotEmpty()) onAdded(added)
         catchUp(oldestFirst)
     }
 
@@ -101,19 +104,28 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
      */
     suspend fun addDownloads(showIds: Collection<Long>) {
         val shows = db.shows().getAll(showIds.distinct()).filter { it.subscribed }
-        if (shows.isEmpty()) return
+        addInShowOrder(shows) { briefs -> briefs.filter { it.download in IN_QUEUE }.map { it.id }.toSet() }
+    }
+
+    /**
+     * Adds each show's episodes that [pick] gives and that are not in the queue, by the show's rule and in the show's
+     * order ([QueuePlanner.insertInOrder]): only the show's own later episodes move. Gives the episodes added.
+     */
+    private suspend fun addInShowOrder(shows: List<ShowEntity>, pick: (List<EpisodeBrief>) -> Set<Long>): List<Long> {
+        if (shows.isEmpty()) return emptyList()
         val episodes = db.episodes().briefs(shows.map { it.id }).groupBy { it.showId }
-        lock.withLock {
+        return lock.withLock {
             val rules = rules()
-            var queue = db.queue().items()
+            val before = db.queue().items()
+            var queue = before
             // The player's episode stays where it is (also when it is paused after the app's process ended).
             val skip = queue.map { it.episodeId }.toSet() + listOfNotNull(playingId())
             val changedShows = mutableSetOf<Long>()
             for (show in shows) {
                 val briefs = episodes[show.id].orEmpty()
-                val downloaded = briefs.filter { it.download in IN_QUEUE }.map { it.id }.toSet()
+                val wanted = pick(briefs)
                 val rank = rankInShow(show, briefs)
-                val add = rank.keys.filter { it in downloaded && it !in skip }
+                val add = rank.keys.filter { it in wanted && it !in skip }
                 if (add.isEmpty()) continue
                 var added = false
                 queue = afterPlaying(queue) { rest, now ->
@@ -127,9 +139,10 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
                 }
                 if (added) changedShows += show.id
             }
-            // An older download can move its show's later episodes: they count as changed too.
+            // An older episode can move its show's later episodes: they count as changed too.
             val changed = queue.filter { it.showId in changedShows }.map { it.episodeId }.toSet()
             if (changed.isNotEmpty()) db.queue().replace(spread(queue, rules, changed))
+            queue.map { it.episodeId } - before.map { it.episodeId }.toSet()
         }
     }
 

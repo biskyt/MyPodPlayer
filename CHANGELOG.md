@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.11
+- A new episode takes its podcast's next place in Up next, before the podcast's older episodes.
+- "Test ad insertion" now finds podcasts whose host inserts adverts, such as Megaphone's.
+
 ## 1.0.10
 - An episode's page has a podcast button at the top that opens its podcast.
 - A tap on the podcast's name or art there also opens the podcast.

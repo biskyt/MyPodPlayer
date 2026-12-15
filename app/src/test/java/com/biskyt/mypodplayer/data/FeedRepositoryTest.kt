@@ -66,17 +66,18 @@ class FeedRepositoryTest {
         container.saveShow(c) { it.copy(priority = Priorities.ALWAYS_NEXT) }
         assertEquals(listOf("C 1", "A 1", "B 1"), queueTitles())
 
-        // A brings three new episodes at once: they take turns with B. C brings one: it waits after C 1, at the top.
+        // A brings three new episodes at once: they take turns with B, in A's own order (newest first), so A 4 takes
+        // A 1's place (the owner, 2026-12-15). C brings one: it goes to the top, before C 1, as C plays newest first.
         feeds["a"] = rss("A", 4, now)
         feeds["c"] = rss("C", 2, now)
         assertEquals(4, container.refreshAll())
-        assertEquals(listOf("C 1", "C 2", "A 1", "B 1", "A 2", "A 3", "A 4"), queueTitles())
+        assertEquals(listOf("C 2", "C 1", "A 4", "B 1", "A 3", "A 2", "A 1"), queueTitles())
 
         // Later, a new episode of C still plays next.
         container.queue.ids().take(5).forEach { container.removeFromQueue(it) }
         feeds["c"] = rss("C", 3, now + 1000)
         container.refreshAll()
-        assertEquals(listOf("C 3", "A 3", "A 4"), queueTitles())
+        assertEquals(listOf("C 3", "A 2", "A 1"), queueTitles())
     }
 
     @Test
