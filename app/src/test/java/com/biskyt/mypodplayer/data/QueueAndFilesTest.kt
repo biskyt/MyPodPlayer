@@ -274,6 +274,23 @@ class QueueAndFilesTest {
     }
 
     @Test
+    fun aPriorityChangeDoesNotLeaveAnotherShowTwiceInARow() = runBlocking {
+        val db = container.db
+        // As in the owner's Up next (2026-12-15): G's episode stood between two of R's. G's new priority takes it out
+        // of there (G played last at turn 200), and R's two episodes must not come together.
+        val r = db.shows().insert(ShowEntity(feedUrl = "https://r.example/rss", title = "R"))
+        val f = db.shows().insert(ShowEntity(feedUrl = "https://f.example/rss", title = "F"))
+        val g = db.shows().insert(ShowEntity(feedUrl = "https://g.example/rss", title = "G", lastTurn = 200))
+        val (r1, r2) = db.episodes().insertAll((1..2).map { episode(r, it) })
+        val f1 = db.episodes().insertAll(listOf(episode(f, 1))).single()
+        val g1 = db.episodes().insertAll(listOf(episode(g, 1))).single()
+        container.queue.replaceAll(listOf(r1, g1, r2, f1))
+        db.shows().update(db.shows().get(g)!!.copy(priority = 5))
+        container.queue.takeNewTurns(listOf(g))
+        assertEquals(listOf(r1, f1, r2, g1), container.queue.ids())
+    }
+
+    @Test
     fun theUsersOwnOrderStaysAndARemovalDoesNotLeaveAShowTwiceInARow() = runBlocking {
         val db = container.db
         val a = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A"))

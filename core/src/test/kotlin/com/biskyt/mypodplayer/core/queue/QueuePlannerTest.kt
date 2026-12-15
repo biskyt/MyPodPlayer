@@ -199,9 +199,9 @@ class QueuePlannerTest {
         assertEquals("ABA", shows(QueuePlanner.spread(aab, rules)))
         // From the episode that plays at 1, only what comes after it can move: A 2 and B 3 are already apart.
         assertEquals("AAB", shows(QueuePlanner.spread(aab, rules, start = 1)))
-        // With [only], a pair that the change did not touch stays: the user put A 1 and A 2 together.
-        assertEquals("AAB", shows(QueuePlanner.spread(aab, rules, only = setOf(3L))))
-        assertEquals("ABA", shows(QueuePlanner.spread(aab, rules, only = setOf(2L))))
+        // A pair with an episode that the user placed stays as the user put it.
+        assertEquals("AAB", shows(QueuePlanner.spread(listOf(aab[0], aab[1].copy(pinned = true), aab[2]), rules)))
+        assertEquals("AAB", shows(QueuePlanner.spread(listOf(aab[0].copy(pinned = true), aab[1], aab[2]), rules)))
     }
 
     @Test
