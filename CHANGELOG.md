@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.15
+- Up next no longer puts two episodes of one podcast together while other podcasts wait.
+
 ## 1.0.14
 - Each podcast's poster shows how many of its episodes are downloaded.
 - A podcast's page shows its downloaded count, with a Downloaded filter.
