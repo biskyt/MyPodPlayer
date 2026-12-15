@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+- New play order, Hybrid: new releases first, then the back catalogue from its start.
+- A Hybrid podcast downloads new releases even when it already has its Episodes to keep.
+- Set how many extra episodes in Settings › Downloads › Extra episodes for Hybrid.
+- The order buttons in Podcast Settings are all the same width.
+
 ## 1.0.15
 - Up next no longer puts two episodes of one podcast together while other podcasts wait.
 

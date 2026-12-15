@@ -59,6 +59,11 @@ data class ShowEntity(
     val speed: Float? = null,
     /** The turn of the show's episode that played last (database version 9): it counts as the show's turn. */
     val lastTurn: Long? = null,
+    /**
+     * A Hybrid show's first new release ([PlayOrder.HYBRID], database version 10): its episodes from this date on
+     * are new, and the older ones are its back catalogue. Set when the show changes to Hybrid, to its newest episode's.
+     */
+    val newSince: Long? = null,
 ) {
     val rule get() = ShowRule(priority, lastTurn)
 }
@@ -512,7 +517,7 @@ interface QueueDao {
 
 @Database(
     entities = [ShowEntity::class, EpisodeEntity::class, QueueEntry::class],
-    version = 9,
+    version = 10,
     exportSchema = true,
     autoMigrations = [
         // 2: each show's play order (newest or oldest unplayed first), from the column's default.
@@ -531,6 +536,8 @@ interface QueueDao {
         AutoMigration(from = 7, to = 8, spec = PodDatabase.To8::class),
         // The user's own places in Up next (the owner, 2026-12-15).
         AutoMigration(from = 8, to = 9),
+        // 10: where a Hybrid show's new releases start (the owner, 2026-12-15).
+        AutoMigration(from = 9, to = 10),
     ],
 )
 @TypeConverters(Converters::class)

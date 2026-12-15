@@ -72,6 +72,8 @@ class MigrationTest {
             assertEquals(3, (1L..3L).count { room.episodes().get(it) != null })
             // Version 8: found parts get the size of the download on the phone, which they were found in.
             assertEquals(listOf(1234L, null, null), (1L..3L).map { room.episodes().get(it)!!.scannedBytes })
+            // Version 10: no show is Hybrid yet, so none has a start for its new releases.
+            assertEquals(listOf(null, null, null), (1L..3L).map { room.shows().get(it)!!.newSince })
             // The queue keeps its order, in turn order.
             assertEquals(
                 listOf(3L to 0L, 2L to Priorities.STEP, 1L to 2 * Priorities.STEP),

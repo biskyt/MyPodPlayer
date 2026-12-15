@@ -56,6 +56,7 @@ class FeedRepository(
         )
         val id = db.shows().insert(show)
         val episodes = insert(id, feed.episodes)
+        if (show.playOrder == PlayOrder.HYBRID) db.shows().update(show.copy(id = id, newSince = newestDate(episodes)))
         // Without its newest episode (an import), the caller tops up the downloads once the played marks are in.
         if (addNewest) {
             queueFirst(show.copy(id = id), episodes)
@@ -108,22 +109,38 @@ class FeedRepository(
         return news.size
     }
 
-    /** Puts the show's first episode in its order into the queue: the newest, or the oldest unplayed to catch up. */
+    /**
+     * Puts the show's first episode in its order into the queue: the newest, or the oldest unplayed to catch up. A
+     * Hybrid show's episodes go in as the top-up downloads them (`CatchUp.hybridPlan`).
+     */
     private suspend fun queueFirst(show: ShowEntity, episodes: List<EpisodeEntity>) {
-        if (show.playOrder == PlayOrder.OLDEST_FIRST) {
-            queue.catchUp(listOf(show))
-        } else {
-            val newest = CatchUp.newest(episodes.map { CatchUpEpisode(it.id, it.publishedAt, it.played) })
-            queue.addNew(episodes.filter { it.id == newest })
+        when (show.playOrder) {
+            PlayOrder.OLDEST_FIRST -> queue.catchUp(listOf(show))
+            PlayOrder.NEWEST_FIRST -> {
+                val newest = CatchUp.newest(episodes.map { CatchUpEpisode(it.id, it.publishedAt, it.played) })
+                queue.addNew(episodes.filter { it.id == newest })
+            }
+            PlayOrder.HYBRID -> Unit
         }
     }
 
+    /** The newest episode's date: a Hybrid show's new releases start there (the owner, 2026-12-15). */
+    private fun newestDate(episodes: List<EpisodeEntity>) = episodes.maxOfOrNull { it.publishedAt }
+
     /**
      * Sets the order in which a show's episodes go into the queue. Its queued episodes are taken out, and the first in
-     * the new order goes in: the oldest unplayed one, or the newest.
+     * the new order goes in: the oldest unplayed one, or the newest. A change to Hybrid notes where its new releases
+     * start.
      */
     suspend fun setPlayOrder(showId: Long, order: PlayOrder, notify: Boolean = true) {
-        val show = db.shows().get(showId)?.copy(playOrder = order) ?: return
+        val old = db.shows().get(showId) ?: return
+        // A Hybrid show keeps its start: its new releases since then stay new.
+        val newSince = when {
+            order != PlayOrder.HYBRID -> null
+            old.playOrder == PlayOrder.HYBRID && old.newSince != null -> old.newSince
+            else -> newestDate(db.episodes().forShow(showId))
+        }
+        val show = old.copy(playOrder = order, newSince = newSince)
         db.shows().update(show)
         queue.removeShow(showId)
         queueFirst(show, db.episodes().forShow(showId))

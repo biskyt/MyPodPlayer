@@ -53,6 +53,8 @@ data class AppBackup(
         val ads: AdSettings,
         val clips: List<Repeated.Clip> = emptyList(),
         val speed: Float? = null,
+        /** A Hybrid show's first new release (1.1.0). */
+        val newSince: Long? = null,
         val episodes: List<Episode> = emptyList(),
     )
 
@@ -125,7 +127,7 @@ data class AppBackup(
         private fun show(s: ShowEntity, episodes: List<EpisodeState>, inQueue: Set<Long>) = Show(
             feedUrl = s.feedUrl, title = s.title, subscribedAt = s.subscribedAt, priority = s.priority,
             playOrder = s.playOrder, autoDownload = s.autoDownload,
-            keepDownloads = s.keepDownloads, ads = s.ads, clips = s.clips, speed = s.speed,
+            keepDownloads = s.keepDownloads, ads = s.ads, clips = s.clips, speed = s.speed, newSince = s.newSince,
             episodes = episodes.map { e ->
                 val whole = e.id in inQueue || e.positionMs > 0
                 Episode(
@@ -170,6 +172,7 @@ data class AppBackup(
                         ads = saved.ads,
                         clips = saved.clips,
                         speed = saved.speed,
+                        newSince = saved.newSince,
                         subscribedAt = saved.subscribedAt,
                     ),
                 )

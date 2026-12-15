@@ -6,6 +6,7 @@ import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.core.ads.SegmentKind
 import com.biskyt.mypodplayer.core.ads.SegmentSource
+import com.biskyt.mypodplayer.core.queue.PlayOrder
 import com.biskyt.mypodplayer.core.queue.Priorities
 import com.biskyt.mypodplayer.player.LastPlayed
 import com.biskyt.mypodplayer.player.PlaybackService
@@ -271,6 +272,47 @@ class QueueAndFilesTest {
         val shows = container.queue.ids().map { id -> if (id in rIds) 'R' else 'F' }.joinToString("")
         // R plays more often, but never twice in a row while F has an episode left.
         assertEquals("RFRFRR", shows)
+    }
+
+    @Test
+    fun aHybridShowDownloadsNewReleasesFirstAndPastItsLimit() = runBlocking {
+        val db = container.db
+        // The back catalogue is E1 to E6. New releases start at E10 (the owner, 2026-12-15). Episodes to keep 3, and
+        // 3 extra for Hybrid (the default).
+        val show = db.shows().insert(
+            ShowEntity(feedUrl = "https://h.example/rss", title = "H", playOrder = PlayOrder.HYBRID, newSince = 10_000),
+        )
+        val old = db.episodes().insertAll((1..6).map { episode(show, it) })
+        container.topUpDownloads(setOf(show))
+        assertEquals(old.take(3), container.queue.ids())
+        // E3 plays. E2 has a scan of its file, of 100 bytes.
+        container.queue.startPlaying(db.episodes().get(old[2])!!)
+        db.episodes().setDownload(old[1], DownloadState.DONE, 100, null)
+        val part = Segment(0, 30_000, SegmentKind.AD, SegmentSource.TRANSCRIPT)
+        db.episodes().setSegments(old[1], listOf(part), null, 100)
+
+        // E1 is played, and E10 comes out before the next run. E10 downloads and goes next after the episode that plays
+        // (the queue above it stays as it is). The total is 3 again, so E4 does not download.
+        val e10 = db.episodes().insertAll(listOf(episode(show, 10))).single()
+        container.markPlayed(old[0])
+        assertEquals(DownloadState.QUEUED, db.episodes().get(e10)!!.download)
+        assertEquals(DownloadState.NONE, db.episodes().get(old[3])!!.download)
+        assertEquals(listOf(old[1], old[2], e10), container.queue.ids())
+
+        // Four more releases: they go past the limit by up to 3. Then the total of 7 is more than 6, so the old download
+        // that plays last goes: E2, as E3 plays (the owner: it finishes).
+        val more = db.episodes().insertAll((11..14).map { episode(show, it) })
+        container.topUpDownloads(setOf(show))
+        assertTrue(more.all { db.episodes().get(it)!!.download == DownloadState.QUEUED })
+        val e2 = db.episodes().get(old[1])!!
+        assertEquals(DownloadState.NONE, e2.download)
+        assertTrue(old[1] !in container.queue.ids())
+        assertTrue(old[2] in container.queue.ids())
+        // E2 keeps its found parts, so a later download of the same file needs no new scan.
+        assertEquals(listOf(part), e2.segments)
+        db.episodes().setDownload(old[1], DownloadState.DONE, 100, null)
+        container.downloaded(old[1])
+        assertTrue(db.episodes().get(old[1])!!.analysis != AnalysisState.WAITING)
     }
 
     @Test

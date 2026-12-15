@@ -161,6 +161,11 @@ fun SettingsScreen(container: AppContainer) {
             Group("Downloads") {
                 SwitchRow("Download on Wi-Fi only", s.wifiOnly) { on -> update { it.copy(wifiOnly = on) } }
                 SwitchRow("Delete played downloads", s.deletePlayed) { on -> update { it.copy(deletePlayed = on) } }
+                StepperRow("Extra episodes for Hybrid", s.hybridExtra, 0..10) { n -> update { it.copy(hybridExtra = n) } }
+                Hint(
+                    "In Hybrid mode, when a podcast already has its Episodes to keep, new releases can use this many more " +
+                        "places. When these places are full, the app deletes old episodes to make room for new releases.",
+                )
                 LinkRow("Check for new episodes now", "Each day at ${s.checkTime}") {
                     container.jobs.checkNow()
                     message("The app checks for new episodes")
