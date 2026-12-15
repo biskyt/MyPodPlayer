@@ -10,6 +10,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.MapColumn
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
@@ -300,6 +301,17 @@ interface EpisodeDao {
 
     @Query("SELECT COUNT(*) FROM episode WHERE showId = :showId AND download = 'DONE'")
     suspend fun downloadedCount(showId: Long): Int
+
+    /** How many episodes of each show are downloaded, for the poster on Podcasts. Shows with none are left out. */
+    @Query("SELECT showId, COUNT(*) AS n FROM episode WHERE download = 'DONE' GROUP BY showId")
+    fun observeDownloadedCounts(): Flow<
+        Map<
+            @MapColumn(columnName = "showId")
+            Long,
+            @MapColumn(columnName = "n")
+            Int
+            >
+        >
 
     @Query("$ROW WHERE e.showId = :showId ORDER BY e.publishedAt DESC")
     fun observeRows(showId: Long): Flow<List<EpisodeRow>>
