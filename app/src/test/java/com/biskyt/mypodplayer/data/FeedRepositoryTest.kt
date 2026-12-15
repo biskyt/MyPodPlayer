@@ -80,6 +80,23 @@ class FeedRepositoryTest {
         assertEquals(listOf("C 3", "A 2", "A 1"), queueTitles())
     }
 
+    /**
+     * A new feed address (the user's own ad-free feed) lists the episodes that only it has, and does not put the whole
+     * back catalogue in Up next: only the usual downloads go in (the owner, 2026-12-15).
+     */
+    @Test
+    fun aNewFeedListsItsEpisodesAndDoesNotQueueThemAll() = runBlocking {
+        container.settings.update { it.copy(showDefaults = it.showDefaults.copy(keepDownloads = 1)) }
+        feeds["a"] = rss("A", 1, now - DAY)
+        val id = container.feeds.subscribe(url("a"))
+        assertEquals(listOf("A 1"), queueTitles())
+        // The ad-free feed has other guids: all five of its episodes are new to the app.
+        feeds["free"] = rss("Free", 5, now - DAY, prefix = "F")
+        container.feeds.changeFeed(id, url("free"))
+        assertEquals(6, container.db.episodes().forShow(id).size)
+        assertEquals(listOf("A 1"), queueTitles())
+    }
+
     @Test
     fun aFailedFeedKeepsItsErrorAndOthersStillUpdate() = runBlocking {
         feeds["a"] = rss("A", 1, now - DAY)

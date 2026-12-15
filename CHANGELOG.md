@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.12
+- The episode that plays counts as its podcast's turn: other podcasts play before it comes back.
+- A newer episode never goes above the episode that you started.
+- Episodes that you move in Up next stay where you put them.
+- A new feed address for a podcast no longer puts its whole back catalogue in Up next.
+- Scans no longer lose 30 seconds of a transcript now and then.
+
 ## 1.0.11
 - A new episode takes its podcast's next place in Up next, before the podcast's older episodes.
 - "Test ad insertion" now finds podcasts whose host inserts adverts, such as Megaphone's.

@@ -7,10 +7,12 @@ import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.core.ads.SegmentKind
 import com.biskyt.mypodplayer.core.ads.SegmentSource
 import com.biskyt.mypodplayer.core.queue.Priorities
+import com.biskyt.mypodplayer.player.LastPlayed
 import com.biskyt.mypodplayer.player.PlaybackService
 import com.biskyt.mypodplayer.work.extension
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -74,6 +76,47 @@ class QueueAndFilesTest {
         val after = container.queue.ids()
         assertEquals(before.indexOf(old), after.indexOf(new))
         assertEquals(true, after.indexOf(old) > after.indexOf(new))
+    }
+
+    /** An episode that the user moved stays where they put it when a newer episode of its show comes in (2026-12-15). */
+    @Test
+    fun aMovedEpisodeKeepsItsPlaceWhenANewerOneComesIn() = runBlocking {
+        val db = container.db
+        val a = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A", priority = 1))
+        val b = db.shows().insert(ShowEntity(feedUrl = "https://b.example/rss", title = "B"))
+        val old = db.episodes().insertAll(listOf(episode(a, 1))).single()
+        val bIds = db.episodes().insertAll((1..3).map { episode(b, it) })
+        container.download(bIds + old)
+        // The user plays A's older episode next.
+        container.queue.playNext(db.episodes().get(old)!!)
+        assertEquals(old, container.queue.ids().first())
+        val new = db.episodes().insertAll(listOf(episode(a, 2))).single()
+        container.queue.addNew(listOf(db.episodes().get(new)!!))
+        assertEquals(old, container.queue.ids().first())
+        assertEquals(true, new in container.queue.ids())
+    }
+
+    /**
+     * A newer episode never takes the place of the older episode that plays, also when it is paused after a restart
+     * (the owner, 2026-12-15: a new Romesh episode came in above the Paloma episode that they had started).
+     */
+    @Test
+    fun aNewerEpisodeDoesNotGoAboveTheEpisodeThatPlays() = runBlocking {
+        val db = container.db
+        val r = db.shows().insert(ShowEntity(feedUrl = "https://r.example/rss", title = "R", priority = 2))
+        val f = db.shows().insert(ShowEntity(feedUrl = "https://f.example/rss", title = "F"))
+        val older = db.episodes().insertAll(listOf(episode(r, 1))).single()
+        val fIds = db.episodes().insertAll((1..2).map { episode(f, it) })
+        container.download(listOf(older) + fIds)
+        // The older one plays, and then the app's process ends: it is the last played, paused.
+        LastPlayed.set(ApplicationProvider.getApplicationContext(), older)
+        assertEquals(older, container.queue.ids().first())
+        val newer = db.episodes().insertAll(listOf(episode(r, 2))).single()
+        container.queue.addNew(listOf(db.episodes().get(newer)!!))
+        val ids = container.queue.ids()
+        assertEquals(older, ids.first())
+        // The episode that plays counts as R's turn: F's next episode (F 2, newest first) comes before R's newer one.
+        assertTrue(ids.indexOf(fIds.last()) < ids.indexOf(newer))
     }
 
     @Test
@@ -211,7 +254,8 @@ class QueueAndFilesTest {
         assertEquals(listOf(aIds[1], bIds[1], aIds[2], bIds[0], aIds[0]), container.queue.ids())
         val turns = db.queue().items().map { it.turn }
         assertEquals(turns.sorted(), turns)
-        assertEquals(true, turns.drop(1).all { it > turns[0] })
+        // A show's first turn is the current one (the owner, 2026-12-15): none comes before the episode that plays.
+        assertEquals(true, turns.drop(1).all { it >= turns[0] })
     }
 
     @Test

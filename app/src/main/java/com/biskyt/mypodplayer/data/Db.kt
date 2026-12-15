@@ -56,8 +56,10 @@ data class ShowEntity(
     val clips: List<Repeated.Clip> = emptyList(),
     /** Playback speed for this show; null uses the app's speed. */
     val speed: Float? = null,
+    /** The turn of the show's episode that played last (database version 9): it counts as the show's turn. */
+    val lastTurn: Long? = null,
 ) {
-    val rule get() = ShowRule(priority)
+    val rule get() = ShowRule(priority, lastTurn)
 }
 
 /** A download that failed all its tries is tried again by the next top-up after this time: 6 hours. */
@@ -135,6 +137,8 @@ data class QueueEntry(
     val position: Int,
     /** The episode's turn in the rotation ([QueuePlanner]): the queue is in turn order, apart from the user's moves. */
     @ColumnInfo(defaultValue = "0") val turn: Long = 0,
+    /** The user put the episode here (database version 9): the rules' changes do not move it ([QueueItem.pinned]). */
+    @ColumnInfo(defaultValue = "0") val pinned: Boolean = false,
 )
 
 /** What a backup keeps of an episode (no description: the feed gives it again). */
@@ -230,6 +234,10 @@ private const val ROW = """
 
 @Dao
 interface ShowDao {
+    /** Notes the turn of the show's episode that played, when it is later than the one noted. */
+    @Query("UPDATE show SET lastTurn = :turn WHERE id = :showId AND (lastTurn IS NULL OR lastTurn < :turn)")
+    suspend fun notePlayedTurn(showId: Long, turn: Long)
+
     @Query("SELECT * FROM show WHERE subscribed = 1 ORDER BY title COLLATE NOCASE")
     fun observeSubscribed(): Flow<List<ShowEntity>>
 
@@ -450,7 +458,7 @@ interface EpisodeDao {
 
 @Dao
 interface QueueDao {
-    @Query("SELECT q.episodeId, e.showId, q.turn FROM queue q JOIN episode e ON e.id = q.episodeId ORDER BY q.position")
+    @Query("SELECT q.episodeId, e.showId, q.turn, q.pinned FROM queue q JOIN episode e ON e.id = q.episodeId ORDER BY q.position")
     suspend fun items(): List<QueueItem>
 
     /** Up next in its order, each episode with whether its download is done: only a download plays from Up next. */
@@ -486,13 +494,13 @@ interface QueueDao {
     @Transaction
     suspend fun replace(items: List<QueueItem>) {
         clear()
-        insertAll(items.mapIndexed { i, item -> QueueEntry(item.episodeId, i, item.turn) })
+        insertAll(items.mapIndexed { i, item -> QueueEntry(item.episodeId, i, item.turn, item.pinned) })
     }
 }
 
 @Database(
     entities = [ShowEntity::class, EpisodeEntity::class, QueueEntry::class],
-    version = 8,
+    version = 9,
     exportSchema = true,
     autoMigrations = [
         // 2: each show's play order (newest or oldest unplayed first), from the column's default.
@@ -509,6 +517,8 @@ interface QueueDao {
         AutoMigration(from = 6, to = 7),
         // 8: the size of the file that the parts were found in, and parts to move to a new download (the owner, 2026-12-14).
         AutoMigration(from = 7, to = 8, spec = PodDatabase.To8::class),
+        // The user's own places in Up next (the owner, 2026-12-15).
+        AutoMigration(from = 8, to = 9),
     ],
 )
 @TypeConverters(Converters::class)

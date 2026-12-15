@@ -175,7 +175,7 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
         queue: List<QueueItem>,
         rules: (Long) -> ShowRule,
         changed: Set<Long>,
-        change: (rest: List<QueueItem>, now: Long?) -> List<QueueItem>,
+        change: (rest: List<QueueItem>, now: QueueItem?) -> List<QueueItem>,
     ) = spread(afterPlaying(queue, change), rules, changed)
 
     /**
@@ -183,10 +183,10 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
      * episode that plays stays in the queue (it shows as playing), so the rules work only on what plays after it:
      * "Play next" and a show that plays next then really play next.
      */
-    private fun afterPlaying(queue: List<QueueItem>, change: (rest: List<QueueItem>, now: Long?) -> List<QueueItem>): List<QueueItem> {
+    private fun afterPlaying(queue: List<QueueItem>, change: (rest: List<QueueItem>, now: QueueItem?) -> List<QueueItem>): List<QueueItem> {
         // After a restart, the paused episode is the last one played: it keeps its place, and its turn is the current one.
         val at = playingAt(queue)
-        return queue.take(at + 1) + change(queue.drop(at + 1), queue.getOrNull(at)?.turn)
+        return queue.take(at + 1) + change(queue.drop(at + 1), queue.getOrNull(at))
     }
 
     /** True when [episodeId] plays now from Up next. A preview that plays is not in Up next, so it can go in. */
@@ -230,8 +230,18 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
     suspend fun removeAll(episodeIds: Collection<Long>) = removeWhere { it.episodeId in episodeIds.toSet() }
 
     /**
-     * The shows' episodes take new turns by their priorities, in their order, after a change of priority. The other
-     * episodes keep their places, also those that the user moved.
+     * Takes played episodes out. Each one's turn is its show's last turn ([ShowRule.lastTurn]), so a show whose episode
+     * just played waits its step before it comes back, also with nothing left in Up next (the owner, 2026-12-15).
+     */
+    suspend fun removePlayed(episodeIds: Collection<Long>) {
+        val ids = episodeIds.toSet()
+        db.queue().items().filter { it.episodeId in ids }.forEach { db.shows().notePlayedTurn(it.showId, it.turn) }
+        removeAll(ids)
+    }
+
+    /**
+     * The shows' episodes take new turns by their priorities, in their order, after a change of priority. This clears
+     * the user's places of those shows' episodes. The other episodes keep their places, also those that the user moved.
      */
     suspend fun takeNewTurns(showIds: Collection<Long>) {
         if (showIds.isEmpty()) return
@@ -280,7 +290,7 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
             val rank = showOrder(q.map { it.showId }.distinct())
             val playing = playingId()?.let { id -> q.firstOrNull { it.episodeId == id } }
             val rebuilt = listOfNotNull(playing) +
-                QueuePlanner.rebuild(q - setOfNotNull(playing), { rank[it] ?: Int.MAX_VALUE }, rules, playing?.turn)
+                QueuePlanner.rebuild(q - setOfNotNull(playing), { rank[it] ?: Int.MAX_VALUE }, rules, playing)
             spread(rebuilt, rules, changed = null)
         }
     }

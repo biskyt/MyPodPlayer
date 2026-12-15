@@ -32,21 +32,30 @@ object Priorities {
 }
 
 /** A show's queue settings: its priority ([Priorities]). */
-data class ShowRule(val priority: Int = Priorities.DEFAULT) {
+/**
+ * A show's rule: its priority, and the turn of its episode that played last ([lastTurn], null when none), so that a
+ * show whose episode just ended waits its step before it comes back (the owner, 2026-12-15).
+ */
+data class ShowRule(val priority: Int = Priorities.DEFAULT, val lastTurn: Long? = null) {
     val alwaysNext get() = priority == Priorities.ALWAYS_NEXT
 }
 
-/** One episode in the queue, with its turn ([QueuePlanner]). */
-data class QueueItem(val episodeId: Long, val showId: Long, val turn: Long = 0)
+/**
+ * An episode in the queue: its show and its turn. [pinned]: the user put it there (Play next, Move to the end, a drag),
+ * so the rules' changes do not move it (the owner, 2026-12-15). Rebuild and a new turn by the rules clear it.
+ */
+data class QueueItem(val episodeId: Long, val showId: Long, val turn: Long = 0, val pinned: Boolean = false)
 
 /**
  * Puts new episodes into the queue by their shows' priorities, as weighted fair queueing does.
  *
- * Each episode in the queue has a turn, and the queue is in turn order. The current turn ([now]) is the turn of the
- * episode that plays now (self-clocked fair queueing). A new episode's turn is its show's last turn in the queue (or
- * the current turn, if that is later) plus its show's step ([Priorities.step]). So a show with a larger share gets more
- * turns, and shows with the same priority take turns. The new episode goes after every episode with the same turn or
- * an earlier one.
+ * Each episode in the queue has a turn, and the queue is in turn order. The current turn is the turn of the episode
+ * that plays now ([now], self-clocked fair queueing). A new episode's turn is its show's last turn (in the queue, or the
+ * episode that plays) plus its show's step ([Priorities.step]), or the current turn if that is later. A show with no
+ * turn starts at the current turn (start-time fair queueing: the owner, 2026-12-15, "The currently playing episode
+ * should be counted as a turn"). So a show with a larger share gets more turns, shows with the same priority take
+ * turns, and a show that just had its turn waits for the others. The new episode goes after every episode with the
+ * same turn or an earlier one.
  *
  * Nothing waits for ever: a new episode never gets a turn before the current one, and the current turn only moves on,
  * as the episodes play in turn order. So an episode in the queue moves down only by a set number of places, however
@@ -55,21 +64,21 @@ data class QueueItem(val episodeId: Long, val showId: Long, val turn: Long = 0)
  * An [Priorities.ALWAYS_NEXT] show's episode goes to the top, after the other "always next" episodes, and stays there
  * until it plays.
  *
- * The user's own moves stay: a moved episode takes the turn of its new neighbour, so the queue stays in turn order. An
- * older download can move its show's later episodes on by one of the show's places ([insertInOrder]).
- * The functions take the part of the queue after the episode that plays now, and that episode's turn as `now`. With
- * no episode that plays, the current turn is the one before the top's.
+ * The user's own moves stay ([QueueItem.pinned], set by [place]): a moved episode takes the turn of its new neighbour, so
+ * the queue stays in turn order, and the rules do not move it. An older download can move its show's other episodes on
+ * by one of the show's places ([insertInOrder]). A new turn by the rules ([insert], so also [rebuild]) clears the mark.
+ * The functions take the part of the queue after the episode that plays now, and that episode as `now`. With
+ * no episode that plays, the current turn is the top episode's.
  */
 object QueuePlanner {
     data class Result(val queue: List<QueueItem>, val added: Boolean)
 
-    /** The current turn: [now], else the turn before the top episode's (its turn less its show's step). */
-    private fun current(queue: List<QueueItem>, rules: (Long) -> ShowRule, now: Long?) =
-        now ?: queue.firstOrNull()?.let { it.turn - Priorities.step(rules(it.showId).priority) } ?: 0
+    /** The current turn: [now]'s, else the top episode's (it plays next), else 0. */
+    private fun current(queue: List<QueueItem>, now: QueueItem?) = now?.turn ?: queue.firstOrNull()?.turn ?: 0
 
-    fun insert(queue: List<QueueItem>, item: QueueItem, rules: (Long) -> ShowRule, now: Long? = null): Result {
+    fun insert(queue: List<QueueItem>, item: QueueItem, rules: (Long) -> ShowRule, now: QueueItem? = null): Result {
         if (queue.any { it.episodeId == item.episodeId }) return Result(queue, added = false)
-        val current = current(queue, rules, now)
+        val current = current(queue, now)
         val at: Int
         val turn: Long
         if (rules(item.showId).alwaysNext) {
@@ -77,15 +86,22 @@ object QueuePlanner {
             at = queue.indexOfFirst { !rules(it.showId).alwaysNext }.let { if (it < 0) queue.size else it }
             turn = queue.getOrNull(at - 1)?.turn ?: minOf(current, queue.getOrNull(at)?.turn ?: current)
         } else {
-            val last = queue.filter { it.showId == item.showId }.maxOfOrNull { it.turn } ?: current
-            turn = maxOf(current, last) + Priorities.step(rules(item.showId).priority)
+            // The episode that plays, and the one that played last, count as the show's turns (the owner, 2026-12-15). A
+            // show with no turn since the current one starts at the current turn, so every show gets its turn before a
+            // show that just had one.
+            val last = listOfNotNull(
+                queue.asSequence().filter { it.showId == item.showId }.maxOfOrNull { it.turn },
+                now?.takeIf { it.showId == item.showId }?.turn,
+                rules(item.showId).lastTurn,
+            ).maxOrNull()
+            turn = if (last == null) current else maxOf(current, last + Priorities.step(rules(item.showId).priority))
             at = queue.indexOfFirst { it.turn > turn }.let { if (it < 0) queue.size else it }
         }
-        return Result(queue.toMutableList().apply { add(at, item.copy(turn = turn)) }, added = true)
+        return Result(queue.toMutableList().apply { add(at, item.copy(turn = turn, pinned = false)) }, added = true)
     }
 
     /** Adds many episodes, in the order given (give them oldest first, so that a show keeps its own order). */
-    fun insertAll(queue: List<QueueItem>, items: List<QueueItem>, rules: (Long) -> ShowRule, now: Long? = null): Result {
+    fun insertAll(queue: List<QueueItem>, items: List<QueueItem>, rules: (Long) -> ShowRule, now: QueueItem? = null): Result {
         var current = queue
         var any = false
         for (item in items) {
@@ -108,7 +124,7 @@ object QueuePlanner {
         items: List<QueueItem>,
         rank: (Long) -> Int,
         rules: (Long) -> ShowRule,
-        now: Long? = null,
+        now: QueueItem? = null,
     ): Result {
         var current = queue
         var any = false
@@ -124,7 +140,8 @@ object QueuePlanner {
     /** Moves [episodeId] up its show's places, before the show's first later episode. The places keep their turns. */
     private fun moveUp(queue: List<QueueItem>, episodeId: Long, rank: (Long) -> Int): List<QueueItem> {
         val new = queue.single { it.episodeId == episodeId }
-        val places = queue.indices.filter { queue[it].showId == new.showId }
+        // The user's own places stay: only the show's other places move (the owner, 2026-12-15).
+        val places = queue.indices.filter { queue[it].showId == new.showId && !queue[it].pinned }
         val own = places.map { queue[it] }
         val from = own.indexOfFirst { rank(it.episodeId) > rank(episodeId) }
         val at = own.indexOf(new)
@@ -140,7 +157,7 @@ object QueuePlanner {
     }
 
     /** Gives a show's episodes new turns by its priority, in their order. The other shows' episodes keep their places. */
-    fun retake(queue: List<QueueItem>, showId: Long, rules: (Long) -> ShowRule, now: Long? = null): List<QueueItem> {
+    fun retake(queue: List<QueueItem>, showId: Long, rules: (Long) -> ShowRule, now: QueueItem? = null): List<QueueItem> {
         val (own, others) = queue.partition { it.showId == showId }
         return insertAll(others, own, rules, now).queue
     }
@@ -156,25 +173,32 @@ object QueuePlanner {
      */
     fun spread(queue: List<QueueItem>, rules: (Long) -> ShowRule, start: Int = 0, only: Set<Long>? = null): List<QueueItem> {
         val q = queue.toMutableList()
+
+        // A pair whose second episode the user placed stays: another show's episode before it would move it down.
         fun doubled(i: Int) = q[i].showId == q[i - 1].showId &&
+            !q[i].pinned &&
             !rules(q[i].showId).alwaysNext &&
             (only == null || q[i].episodeId in only || q[i - 1].episodeId in only)
         for (i in start + 1 until q.size) {
             if (!doubled(i)) continue
             // The next episode of another show, if any: else every one after is of this show.
-            val other = (i + 1 until q.size).firstOrNull { q[it].showId != q[i].showId } ?: return q
-            // As [place] does, with the turn of its new neighbour, in place: the list can be long.
+            // An episode that the user placed stays where it is.
+            val other = (i + 1 until q.size).firstOrNull { q[it].showId != q[i].showId && !q[it].pinned } ?: return q
+            // With the turn of its new neighbour, as [place] gives it (but not pinned), in place: the list can be long.
             q.add(i, q.removeAt(other).copy(turn = q[i].turn))
         }
         return q
     }
 
-    /** Puts [item] at [at] with the turn of its new neighbour, so that the queue stays in turn order. */
+    /**
+     * Puts [item] at [at], as the user moved it, with the turn of its new neighbour, so that the queue stays in turn
+     * order. It is [QueueItem.pinned]: the rules' changes leave it there.
+     */
     fun place(queue: List<QueueItem>, item: QueueItem, at: Int): List<QueueItem> {
         val rest = queue.filterNot { it.episodeId == item.episodeId }
         val index = at.coerceIn(0, rest.size)
         val turn = (rest.getOrNull(index) ?: rest.getOrNull(index - 1))?.turn ?: 0
-        return rest.toMutableList().apply { add(index, item.copy(turn = turn)) }
+        return rest.toMutableList().apply { add(index, item.copy(turn = turn, pinned = true)) }
     }
 
     /**
@@ -182,6 +206,6 @@ object QueuePlanner {
      * show's episodes are in the show's own order ([rank]: lower plays first). Each episode gets a new turn from [now],
      * the turn of the episode that plays (give the queue without it). Episodes with the same turn keep their order.
      */
-    fun rebuild(queue: List<QueueItem>, rank: (Long) -> Int, rules: (Long) -> ShowRule, now: Long? = null): List<QueueItem> =
+    fun rebuild(queue: List<QueueItem>, rank: (Long) -> Int, rules: (Long) -> ShowRule, now: QueueItem? = null): List<QueueItem> =
         insertAll(emptyList(), inShowOrder(queue, rank), rules, now).queue
 }

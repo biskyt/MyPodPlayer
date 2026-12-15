@@ -132,6 +132,24 @@ class WhisperLoopTest {
         assertEquals(listOf(60_000L to 80_000L, 80_000L to 85_000L), cues.map { it.startMs to it.endMs })
         assertTrue(cues.all { it.endMs > it.startMs })
     }
+
+    /**
+     * Words with no closing time mark are the window's last cue, to its end, when the next window starts after it
+     * (the owner, 2026-12-15: before, the phone's transcript lost these 30 s).
+     */
+    @Test
+    fun wordsWithNoClosingMarkAreNotLost() {
+        val model = FakeModel(
+            listOf(
+                // Text from 1 s with no closing mark: the decoder ended.
+                listOf(time(1.0), 100, 101),
+                listOf(time(0.0), 102, time(5.0)),
+            ),
+        )
+        val cues = Whisper(model, text).transcribe(FloatArray(LogMel.RATE * 40), startMs = 0)
+        assertEquals(listOf("Hi there", "Bye"), cues.map { it.text })
+        assertEquals(listOf(1_000L to 30_000L, 30_000L to 35_000L), cues.map { it.startMs to it.endMs })
+    }
 }
 
 class HalfTest {
