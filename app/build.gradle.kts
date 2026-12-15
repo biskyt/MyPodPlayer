@@ -15,8 +15,8 @@ android {
         applicationId = "com.biskyt.mypodplayer"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.0.13"
+        versionCode = 15
+        versionName = "1.0.14"
     }
 
     androidResources { localeFilters += listOf("en", "en-rGB") }

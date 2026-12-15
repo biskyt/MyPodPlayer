@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.SyncDisabled
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +49,7 @@ import com.biskyt.mypodplayer.ui.theme.DIMMED_ALPHA
 @Composable
 fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> Unit) {
     val shows by remember { container.db.shows().observeSubscribed() }.collectAsState(initial = null)
+    val downloaded by remember { container.db.episodes().observeDownloadedCounts() }.collectAsState(initial = emptyMap())
     Scaffold(
         containerColor = Color.Transparent,
         topBar = { TopAppBar(title = { Text("Your podcasts") }, colors = clearBarColors()) },
@@ -105,6 +109,20 @@ fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> 
                                 Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Rounded.SyncDisabled, null, Modifier.size(14.dp))
                                     Text("Sync off", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 4.dp))
+                                }
+                            }
+                        }
+                        downloaded[show.id]?.let { n ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).semantics(mergeDescendants = true) {
+                                    contentDescription = count(n, "episode") + " downloaded"
+                                },
+                            ) {
+                                Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.DownloadDone, null, Modifier.size(14.dp))
+                                    Text("$n", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 4.dp))
                                 }
                             }
                         }

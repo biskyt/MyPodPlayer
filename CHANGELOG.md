@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.14
+- Each podcast's poster shows how many of its episodes are downloaded.
+- A podcast's page shows its downloaded count, with a Downloaded filter.
+
 ## 1.0.13
 - The advert finder learnt from 10 more episodes and finds more adverts.
 

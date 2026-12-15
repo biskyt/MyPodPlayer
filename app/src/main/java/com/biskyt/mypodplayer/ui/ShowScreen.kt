@@ -2,6 +2,7 @@ package com.biskyt.mypodplayer.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +46,7 @@ import androidx.core.text.HtmlCompat
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.feed.PodcastHost
 import com.biskyt.mypodplayer.core.queue.PlayOrder
+import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeRow
 import com.biskyt.mypodplayer.player.PlayerConnection
 import kotlinx.coroutines.flow.map
@@ -65,6 +69,8 @@ fun ShowScreen(
     var confirmRemove by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
+    // Only the episodes on the phone (the owner, 2026-12-15): not saved, so the page opens with all of them.
+    var onlyDownloaded by rememberSaveable(showId) { mutableStateOf(false) }
     // The mark to confirm: all played (true) or all not played (false).
     var confirmMark by remember { mutableStateOf<Boolean?>(null) }
     val scope = rememberCoroutineScope()
@@ -72,6 +78,7 @@ fun ShowScreen(
 
     // The episodes that a bulk mark changes: never the one that plays now.
     fun toMark(played: Boolean) = episodes.count { it.played != played && it.id != playingId }
+    val downloaded = episodes.count { it.download == DownloadState.DONE }
     // The company that hosts the podcast's files, from its newest audio's address and its feed's (`PodcastHost`).
     val host = produceState<String?>(null, s.id, s.feedUrl, episodes.size) {
         value = PodcastHost.name(container.db.episodes().newestAudio(s.id), s.feedUrl)
@@ -91,7 +98,7 @@ fun ShowScreen(
                         Text(s.title, style = MaterialTheme.typography.titleLarge)
                         Text(s.author, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                         Text(
-                            "${count(episodes.size, "episode")} · ${episodes.count { !it.played }} not played" +
+                            "${count(episodes.size, "episode")} · ${episodes.count { !it.played }} not played · $downloaded downloaded" +
                                 host?.let { "\nHosted on $it" }.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -132,8 +139,18 @@ fun ShowScreen(
                     RoundAction(Icons.Rounded.MoreHoriz, "More") { more = true }
                 }
             }
+            item {
+                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !onlyDownloaded, onClick = { onlyDownloaded = false }, label = { Text("All") })
+                    FilterChip(
+                        selected = onlyDownloaded,
+                        onClick = { onlyDownloaded = true },
+                        label = { Text("Downloaded ($downloaded)") },
+                    )
+                }
+            }
             // The list follows the show's order: oldest first when catching up.
-            val shown = if (hidePlayed) episodes.filterNot { it.played } else episodes
+            val shown = episodes.filter { (!hidePlayed || !it.played) && (!onlyDownloaded || it.download == DownloadState.DONE) }
             val ordered = if (s.playOrder == PlayOrder.OLDEST_FIRST) shown.asReversed() else shown
             items(ordered, key = { it.id }) { row ->
                 EpisodeCard(
