@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.13
+- The advert finder learnt from 10 more episodes and finds more adverts.
+
 ## 1.0.12
 - The episode that plays counts as its podcast's turn: other podcasts play before it comes back.
 - A newer episode never goes above the episode that you started.

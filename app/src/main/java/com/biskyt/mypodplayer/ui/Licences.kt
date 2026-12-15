@@ -59,6 +59,11 @@ val NOTICES = listOf(
     Notice("Whisper-Tiny for Snapdragon (downloaded)", "Qualcomm Technologies, Inc., from OpenAI's Whisper", APACHE),
     Notice("YAMNet sound model (downloaded)", "Copyright The TensorFlow Authors", APACHE),
     Notice("all-MiniLM-L6-v2 text model (downloaded)", "Copyright Nils Reimers and the sentence-transformers authors", APACHE),
+    Notice(
+        "SponsorBlock's segments (part of the advert finder's training data)",
+        "SponsorBlock's contributors (sponsor.ajay.app), from the Xenova/sponsorblock-768 dataset",
+        Licence("Creative Commons BY-NC-SA 4.0: creativecommons.org/licenses/by-nc-sa/4.0", null),
+    ),
 )
 
 /** Settings › About › Open-source licences: every notice, and a licence's full text when its name is tapped. */
