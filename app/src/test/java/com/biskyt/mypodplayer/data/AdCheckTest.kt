@@ -22,6 +22,8 @@ class AdCheckTest {
     private val server = MockWebServer()
     private val agents = mutableListOf<String?>()
     private var copies = 0
+    private var active = 0
+    private var mostAtOnce = 0
 
     @After
     fun tearDown() = server.shutdown()
@@ -48,8 +50,12 @@ class AdCheckTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val bytes = synchronized(this@AdCheckTest) {
                     agents += request.getHeader("User-Agent")
+                    mostAtOnce = maxOf(mostAtOnce, ++active)
                     file(copies++)
                 }
+                // A copy takes a moment, so copies asked for at the same time would overlap here.
+                Thread.sleep(100)
+                synchronized(this@AdCheckTest) { active-- }
                 if (whole) return MockResponse().setBody(Buffer().write(bytes))
                 val end = minOf(bytes.size, 4 shl 20) - 1
                 return MockResponse().setResponseCode(206)
@@ -64,6 +70,7 @@ class AdCheckTest {
         val c = app.container
         val show = c.db.shows().insert(ShowEntity(feedUrl = server.url("/rss").toString(), title = "A"))
         c.db.episodes().insertAll(listOf(EpisodeEntity(showId = show, guid = "1", title = "E", audioUrl = server.url("/e.mp3").toString())))
+        c.adCheck.gapMs = 0
         c.adCheck.run(show)
     }
 
@@ -71,8 +78,10 @@ class AdCheckTest {
     fun theSameCopyEachTimeMeansAskingWorks() {
         serve { mp3(3_000) }
         assertEquals(AdInsertionCheck.Verdict.ASKING_WORKS, check())
-        // Three copies, each asked as a download that asks for no ads.
+        // Three copies, each asked as a download that asks for no ads, one after another (the owner, 2026-12-15: at
+        // the same time, Megaphone sent the same ads in each copy).
         assertEquals(List(3) { Http.libraryAgent }, agents)
+        assertEquals(1, mostAtOnce)
     }
 
     @Test

@@ -55,6 +55,27 @@ class QueueAndFilesTest {
         assertEquals(listOf(aIds[2], bId, aIds[1]), container.queue.ids())
     }
 
+    /**
+     * A new episode that a check finds takes its show's first place in Up next, as a download does (the owner,
+     * 2026-12-15: a new priority 1 episode stayed behind its show's older episode until a rebuild).
+     */
+    @Test
+    fun aNewEpisodeTakesItsShowsFirstPlace() = runBlocking {
+        val db = container.db
+        val a = db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "A", priority = 1))
+        val b = db.shows().insert(ShowEntity(feedUrl = "https://b.example/rss", title = "B"))
+        val old = db.episodes().insertAll(listOf(episode(a, 1))).single()
+        val bIds = db.episodes().insertAll((1..3).map { episode(b, it) })
+        container.download(listOf(old) + bIds)
+        val before = container.queue.ids()
+        // The check finds A's newer episode: A plays newest first, so it goes where A's older one was.
+        val new = db.episodes().insertAll(listOf(episode(a, 2))).single()
+        container.queue.addNew(listOf(db.episodes().get(new)!!))
+        val after = container.queue.ids()
+        assertEquals(before.indexOf(old), after.indexOf(new))
+        assertEquals(true, after.indexOf(old) > after.indexOf(new))
+    }
+
     @Test
     fun aDownloadThatIsNotQueuedGoesInWhenTheAppOpens() = runBlocking {
         val db = container.db

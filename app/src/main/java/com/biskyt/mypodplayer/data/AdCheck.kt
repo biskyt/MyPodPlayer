@@ -7,8 +7,7 @@ import java.io.InputStream
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
@@ -19,20 +18,30 @@ import okhttp3.OkHttpClient
  * best ad insertion choice. Three copies of the episode's start (12 MB in all), only when the user presses the button.
  */
 class AdCheck(private val db: PodDatabase, private val http: OkHttpClient) {
+    /** The wait between two copies. Tests set 0. */
+    internal var gapMs = GAP_MS
+
     suspend fun run(showId: Long): AdInsertionCheck.Verdict {
         val url = db.episodes().newestAudio(showId) ?: return AdInsertionCheck.Verdict.UNKNOWN
-        // The copies come at the same time, each with its own client: on one, an HTTP/2 host can send all of them on
-        // one connection. A copy that fails is null, and it does not count.
-        val copies =
-            withContext(Dispatchers.IO) {
-                List(TRIES) { async { runCatching { copy(http.newConnections(), url, coroutineContext.job) }.getOrNull() } }.awaitAll()
+        // One copy after another, each on a new connection (the owner, 2026-12-15). Asked for at the same time,
+        // Megaphone sent the same ads in each copy, so the check said "no ad insertion" for every podcast. A copy that
+        // fails is null, and it does not count.
+        val copies = withContext(Dispatchers.IO) {
+            val job = coroutineContext.job
+            (0 until TRIES).map { n ->
+                if (n > 0) delay(gapMs)
+                runCatching { copy(http.newConnections(), url, job) }.getOrNull()
             }
+        }
         return AdInsertionCheck.verdict(copies)
     }
 
-    /** The start of the episode, as a download that asks for no ads gets it: its audio frames and the file's size. */
+    /**
+     * The start of the episode, asked for with the downloader's own request ([getAudio], as a podcast on "Ask" downloads):
+     * its audio frames and the file's size.
+     */
     private fun copy(client: OkHttpClient, url: String, job: Job) =
-        client.get(url, agent = Http.libraryAgent, range = "bytes=0-${START_BYTES - 1}").use { r ->
+        client.getAudio(url, askWithoutAds = true, range = "bytes=0-${START_BYTES - 1}").use { r ->
             // A host that sends the whole file is read only as far as the start.
             AdInsertionCheck.Copy(r.fileSize(), Mp3Frames.read(LimitedStream(r.body!!.byteStream(), START_BYTES, job)).hashes)
         }
@@ -40,6 +49,9 @@ class AdCheck(private val db: PodDatabase, private val http: OkHttpClient) {
     private companion object {
         /** Requests: on new connections, a host that inserts ads gave the same copy twice now and then. */
         const val TRIES = 3
+
+        /** The wait between two copies. */
+        const val GAP_MS = 2_000L
 
         /** About 4 minutes at 128 kbit/s: the ads before the show. */
         const val START_BYTES = 4L shl 20
