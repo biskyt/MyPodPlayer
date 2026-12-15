@@ -116,11 +116,16 @@ private fun ShowOptionsSheet(
             }
 
             SectionTitle("Order")
-            ChoiceRow(listOf(PlayOrder.NEWEST_FIRST to "Newest first", PlayOrder.OLDEST_FIRST to "Oldest first"), show.playOrder, onOrder)
+            ChoiceRow(
+                listOf(PlayOrder.NEWEST_FIRST to "Newest first", PlayOrder.OLDEST_FIRST to "Oldest first", PlayOrder.HYBRID to "Hybrid"),
+                show.playOrder,
+                onOrder,
+            )
             Hint(
                 when (show.playOrder) {
                     PlayOrder.NEWEST_FIRST -> "The newest unplayed episodes download and go in the queue first."
                     PlayOrder.OLDEST_FIRST -> "To catch up: the oldest unplayed episodes download and go in the queue first."
+                    PlayOrder.HYBRID -> "New episodes first, then the back catalogue from its start: you catch up and keep up to date."
                 },
             )
 

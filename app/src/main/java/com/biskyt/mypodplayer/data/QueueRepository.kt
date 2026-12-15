@@ -65,7 +65,8 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
 
     /**
      * Adds new episodes from the feeds, by their shows' rules. Played episodes are not added. A show that plays oldest
-     * first gets its next unplayed episodes in place of its new ones ([catchUp]).
+     * first gets its next unplayed episodes in place of its new ones ([catchUp]). A Hybrid show's new episodes go in as
+     * the top-up downloads them (`CatchUp.hybridPlan`), so that its limit holds.
      */
     suspend fun addNew(episodes: List<EpisodeEntity>) {
         // Only shows with sync on: everything in Up next downloads (the top-up after a check starts the downloads).
@@ -74,7 +75,7 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
         // Each takes its show's first place, as a download does: a new episode plays before the show's older ones
         // (the owner, 2026-12-15: a new episode stayed behind its show's older one until a rebuild).
         val new = episodes.filter { !it.played }.map { it.id }.toSet()
-        val added = addInShowOrder(shows - oldestFirst.toSet()) { new }
+        val added = addInShowOrder(shows.filter { it.playOrder == PlayOrder.NEWEST_FIRST }) { new }
         if (added.isNotEmpty()) onAdded(added)
         catchUp(oldestFirst)
     }
@@ -297,12 +298,12 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
         return db.shows().getAll(showIds).fold(emptyMap()) { all, show -> all + rankInShow(show, briefs[show.id].orEmpty()) }
     }
 
-    /** Each unplayed episode's place in its show's order (newest or oldest first), in that order. */
+    /** Each unplayed episode's place in its show's order (newest first, oldest first or Hybrid), in that order. */
     private fun rankInShow(show: ShowEntity, briefs: List<EpisodeBrief>): Map<Long, Int> =
-        CatchUp.inOrder(briefs.map { it.forCatchUp() }, show.playOrder).withIndex().associate { (i, e) -> e.id to i }
+        CatchUp.inOrder(briefs.map { it.forCatchUp() }, show.playOrder, show.newSince).withIndex().associate { (i, e) -> e.id to i }
 
     /** The episode that plays now, or else the paused one after a restart (the last played). */
-    private fun playingId() = nowPlayingId ?: lastPlayed()
+    fun playingId() = nowPlayingId ?: lastPlayed()
 
     /**
      * The episode to play when [episodeId] ends: the one after it in the queue. After the last one, the queue goes on

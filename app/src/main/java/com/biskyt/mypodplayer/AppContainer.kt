@@ -12,6 +12,8 @@ import com.biskyt.mypodplayer.backup.AppBackup
 import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.core.ads.SegmentSource
 import com.biskyt.mypodplayer.core.queue.CatchUp
+import com.biskyt.mypodplayer.core.queue.HybridLimit
+import com.biskyt.mypodplayer.core.queue.PlayOrder
 import com.biskyt.mypodplayer.data.AdCheck
 import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.Directory
@@ -126,6 +128,8 @@ class AppContainer(
     /**
      * Keeps the next unplayed episodes of each show with sync on on the phone: every one in Up next (the owner,
      * 2026-12-14: nothing in Up next streams), then the others in the show's order, up to its "Episodes to keep" in all.
+     * A Hybrid show follows its own rule (`CatchUp.hybridPlan`, the owner, 2026-12-15): its new releases can go past
+     * that number by Settings › Extra episodes for Hybrid, and then its back-catalogue downloads that play last go.
      * Gives [showIds] to top up only those shows, or null for all.
      */
     suspend fun topUpDownloads(showIds: Set<Long>? = null) {
@@ -134,12 +138,34 @@ class AppContainer(
         val queued = queue.ids()
         val now = System.currentTimeMillis()
         val episodes = db.episodes().briefs(shows.map { it.id }).groupBy { it.showId }
+        val extra = settings.current().hybridExtra
+        // The episode that plays finishes, and those that the user put in Up next stay (the owner, 2026-12-15).
+        val stays = db.queue().items().filter { it.pinned }.map { it.episodeId }.toSet() + setOfNotNull(queue.playingId())
+        val remove = mutableListOf<Long>()
         val wanted = shows.flatMap { show ->
             val briefs = episodes[show.id].orEmpty()
-            val ready = ready(briefs, queued, show)
-            briefs.filter { it.id in ready && it.wantsDownload(now) }.map { it.id }
+            if (show.playOrder == PlayOrder.HYBRID) {
+                val plan = CatchUp.hybridPlan(
+                    briefs.map { it.forCatchUp() },
+                    have = briefs.filter { it.download in IN_QUEUE }.map { it.id }.toSet(),
+                    blocked = briefs.filter { it.download !in IN_QUEUE && !it.wantsDownload(now) }.map { it.id }.toSet(),
+                    stays = stays,
+                    limit = HybridLimit(show.keepDownloads, extra, show.newSince),
+                )
+                remove += plan.remove
+                plan.download
+            } else {
+                val ready = ready(briefs, queued, show)
+                briefs.filter { it.id in ready && it.wantsDownload(now) }.map { it.id }
+            }
         }
         if (wanted.isNotEmpty()) download(wanted)
+        // Back-catalogue downloads that make room for new releases: they can come back when there is room again (NONE,
+        // not REMOVED), and keep their found parts for a download of the same file (`downloaded`).
+        if (remove.isNotEmpty()) {
+            queue.removeAll(remove)
+            remove.forEach { deleteDownload(it) }
+        }
     }
 
     private fun ready(episodes: List<EpisodeBrief>, queued: List<Long>, show: ShowEntity) =

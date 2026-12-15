@@ -46,8 +46,8 @@ class AppBackupTest {
     fun aRestoreBringsBackEachStateAndUpNext() = runBlocking {
         val url = server.url("/feed").toString()
         val show = c.feeds.subscribe(url, addNewest = false)
-        c.db.shows().update(c.db.shows().get(show)!!.copy(speed = 1.5f, keepDownloads = 2))
-        c.settings.update { it.copy(skipBackSeconds = 20) }
+        c.db.shows().update(c.db.shows().get(show)!!.copy(speed = 1.5f, keepDownloads = 2, newSince = 12_345))
+        c.settings.update { it.copy(skipBackSeconds = 20, hybridExtra = 5) }
         c.db.episodes().setPlayed(episode("Show-1").id, true, now)
         c.db.episodes().setPosition(episode("Show-6").id, 600_000, now)
         c.queue.replaceAll(listOf(episode("Show-4").id, episode("Show-6").id))
@@ -64,6 +64,8 @@ class AppBackupTest {
         assertEquals(1, restored.shows)
         assertEquals(20, c.settings.current().skipBackSeconds)
         assertEquals(1.5f, c.db.shows().subscribed().single().speed)
+        assertEquals(12_345L, c.db.shows().subscribed().single().newSince)
+        assertEquals(5, c.settings.current().hybridExtra)
         assertTrue(episode("Show-1").played)
         assertEquals(600_000L, episode("Show-6").positionMs)
         assertEquals(listOf(episode("Show-4").id, episode("Show-6").id), c.queue.ids().take(2))

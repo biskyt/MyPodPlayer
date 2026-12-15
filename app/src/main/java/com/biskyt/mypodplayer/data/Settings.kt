@@ -29,6 +29,11 @@ data class Settings(
     /** Analyse downloads only while the phone charges. */
     val analyseWhileCharging: Boolean = true,
     val deletePlayed: Boolean = true,
+    /**
+     * The new releases that a Hybrid podcast can download past its "Episodes to keep" (the owner, 2026-12-15). Past
+     * them, its back-catalogue downloads that play last go (`CatchUp.hybridPlan`).
+     */
+    val hybridExtra: Int = 3,
     val skipBackSeconds: Int = 10,
     val skipForwardSeconds: Int = 30,
     /** After a pause, the player goes back [PAUSE_BACK_MS], so that the next play starts with the last words again (the owner, 2026-12-14). */
@@ -78,6 +83,7 @@ private object Keys {
     val wifi = booleanPreferencesKey("wifi_only")
     val charging = booleanPreferencesKey("analyse_while_charging")
     val deletePlayed = booleanPreferencesKey("delete_played")
+    val hybridExtra = intPreferencesKey("hybrid_extra")
 
     // A new key in build 13: every save before it wrote the old default (15 s) under "skip_back".
     val back = intPreferencesKey("skip_back_s")
@@ -99,7 +105,7 @@ private object Keys {
     /** The names of every setting that this build has: a restore takes only these. Add each new key here. */
     val names = listOf(
         hour, minute, wifi, charging, deletePlayed, back, forward, speed, whisper, showDefaults, skipBleep, skipAdverts,
-        skipIntros, skipOutros, skipPromos, hidePlayed, keepTranscripts, backupEvery, backOnPause,
+        skipIntros, skipOutros, skipPromos, hidePlayed, keepTranscripts, backupEvery, backOnPause, hybridExtra,
     ).map { it.name }.toSet()
 
     /** Keys of settings that are gone or renamed: skip back's old key, the speech model, the NPU flag, the old Whisper switch and the country (the phone's own, read each time). */
@@ -155,6 +161,7 @@ private fun read(p: Preferences): Settings {
         wifiOnly = p[Keys.wifi] ?: d.wifiOnly,
         analyseWhileCharging = p[Keys.charging] ?: d.analyseWhileCharging,
         deletePlayed = p[Keys.deletePlayed] ?: d.deletePlayed,
+        hybridExtra = p[Keys.hybridExtra] ?: d.hybridExtra,
         skipBackSeconds = p[Keys.back] ?: d.skipBackSeconds,
         skipForwardSeconds = p[Keys.forward] ?: d.skipForwardSeconds,
         speed = p[Keys.speed] ?: d.speed,
@@ -188,6 +195,7 @@ private fun write(p: MutablePreferences, new: Settings) {
     save(Keys.wifi) { it.wifiOnly }
     save(Keys.charging) { it.analyseWhileCharging }
     save(Keys.deletePlayed) { it.deletePlayed }
+    save(Keys.hybridExtra) { it.hybridExtra }
     save(Keys.back) { it.skipBackSeconds }
     save(Keys.forward) { it.skipForwardSeconds }
     save(Keys.speed) { it.speed }
