@@ -38,7 +38,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,9 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -67,7 +64,6 @@ import com.biskyt.mypodplayer.data.Settings
 import com.biskyt.mypodplayer.player.PlayerConnection
 import com.biskyt.mypodplayer.ui.theme.CARD_ALPHA
 import com.biskyt.mypodplayer.ui.theme.Glass
-import com.biskyt.mypodplayer.ui.theme.segmentColour
 import kotlinx.coroutines.flow.flowOf
 
 /**
@@ -249,22 +245,7 @@ fun SeekBar(positionMs: Long, durationMs: Long, segments: List<Segment>, onSeek:
                 )
             },
     ) {
-        val h = 6.dp.toPx()
-        val y = size.height / 2 - h / 2
-        drawRoundRect(track, Offset(0f, y), Size(size.width, h), CornerRadius(h / 2))
-        drawRoundRect(played, Offset(0f, y), Size(size.width * fraction, h), CornerRadius(h / 2))
-        if (durationMs > 0) {
-            for (s in segments) {
-                val x0 = size.width * s.startMs / durationMs
-                val x1 = size.width * s.endMs / durationMs
-                drawRoundRect(
-                    segmentColour(s.kind),
-                    Offset(x0, y - 3.dp.toPx()),
-                    Size((x1 - x0).coerceAtLeast(3f), h + 6.dp.toPx()),
-                    CornerRadius(3f)
-                )
-            }
-        }
+        drawParts(fraction, durationMs, segments, track to played, BarSize(6.dp.toPx(), 3.dp.toPx()))
         drawCircle(played, 9.dp.toPx(), Offset(size.width * fraction, size.height / 2))
     }
 }
@@ -341,11 +322,7 @@ fun MiniPlayer(container: AppContainer, connection: PlayerConnection, onOpen: ()
             }
             val duration = player.durationMs.takeIf { it > 0 } ?: e.durationMs ?: 0
             if (duration > 0) {
-                LinearProgressIndicator(
-                    progress = { (player.positionMs.toFloat() / duration).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(2.dp),
-                    drawStopIndicator = {},
-                )
+                PartsProgress(player.positionMs, duration, e.segments, Modifier.fillMaxWidth(), line = 2.dp)
             }
         }
     }
