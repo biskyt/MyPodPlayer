@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.2
+- The mini player now shows the episode that plays after the last one ended while you were away.
+
 ## 1.1.1
 - The progress lines in Up next and the mini player show adverts and other found parts in colour.
 

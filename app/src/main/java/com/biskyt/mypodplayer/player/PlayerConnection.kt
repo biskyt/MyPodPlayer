@@ -47,6 +47,9 @@ class PlayerConnection(private val context: Context) {
 
     fun connect() {
         if (controller != null) return
+        // While the app was away, the service can have gone on to the next episode, and then stopped (the owner,
+        // 2026-12-16: the mini player showed the episode that had ended). Its saved episode is the one to show.
+        state.value = PlayerState(episodeId = LastPlayed.get(context), speed = state.value.speed)
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         future.addListener({
@@ -78,7 +81,8 @@ class PlayerConnection(private val context: Context) {
 
     private fun update() {
         val c = controller ?: return
-        val id = c.currentMediaItem?.episodeId ?: state.value.episodeId
+        // With no episode in the player (the service started again), the one that it saved last.
+        val id = c.currentMediaItem?.episodeId ?: LastPlayed.get(context)
         state.value = PlayerState(
             episodeId = id,
             playing = c.isPlaying,

@@ -401,6 +401,8 @@ class PlaybackService : MediaLibraryService() {
         if (next == null) {
             current = null
             c.queue.stoppedPlaying()
+            // Nothing to go on with: the episode that ended is not offered again.
+            LastPlayed.clear(this)
             return
         }
         exo.setMediaItems(next.mediaItems, next.startIndex, next.startPositionMs)
@@ -461,4 +463,6 @@ object LastPlayed {
     fun get(context: Context): Long? = prefs(context).getLong("episode", -1).takeIf { it > 0 }
 
     fun set(context: Context, id: Long) = prefs(context).edit { putLong("episode", id) }
+
+    fun clear(context: Context) = prefs(context).edit { remove("episode") }
 }
