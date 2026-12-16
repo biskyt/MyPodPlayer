@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.1
+- The progress lines in Up next and the mini player show adverts and other found parts in colour.
+
 ## 1.1.0
 - New play order, Hybrid: new releases first, then the back catalogue from its start.
 - A Hybrid podcast downloads new releases even when it already has its Episodes to keep.
