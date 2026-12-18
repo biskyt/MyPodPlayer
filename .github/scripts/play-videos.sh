@@ -84,6 +84,8 @@ type_text "$FEED"
 wait_for "$FEED" 20
 tap "Subscribe to this feed"
 wait_for "Subscribed" 15 || true
+# The runner's network downloads an episode in seconds: a slow network keeps the download's notification on screen.
+adb emu network speed edge || true
 sleep 3
 hide_keyboard
 tap "Up next"
@@ -101,6 +103,7 @@ adb shell cmd statusbar collapse
 adb shell am start -n "$PKG/.MainActivity"
 sleep 3
 stop download
+adb emu network speed full || true
 
 # The episode must be on the phone before it plays: nothing in Up next streams.
 for _ in $(seq 1 120); do
