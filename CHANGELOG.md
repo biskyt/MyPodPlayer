@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.3
+- Discover no longer shows a false error while you type a search.
+- The keyboard closes when you subscribe, so the message shows.
+- Advert scans run as media processing on Android 15 and later.
+
 ## 1.1.2
 - The mini player now shows the episode that plays after the last one ended while you were away.
 

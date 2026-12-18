@@ -340,7 +340,7 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
         c.db.episodes().setAnalysis(id, AnalysisState.RUNNING, null)
         // A scan with a transcript can take minutes: in the foreground, Android does not stop it.
-        Foreground.show(this, Foreground.SCAN_NOTE, "Scan: ${episode.title}")
+        Foreground.show(this, Foreground.SCAN_NOTE, "Scan: ${episode.title}", processing = true)
         try {
             val throttle = Throttle(PROGRESS_MS)
             var lastStep = ""
@@ -357,7 +357,7 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     if (throttle.due(force = step != lastStep)) {
                         lastStep = step
                         c.db.episodes().setAnalysisProgress(id, step, done)
-                        Foreground.show(this, Foreground.SCAN_NOTE, "$step: ${episode.title}", done)
+                        Foreground.show(this, Foreground.SCAN_NOTE, "$step: ${episode.title}", done, processing = true)
                     }
                 }
             }

@@ -17,7 +17,18 @@ import com.biskyt.mypodplayer.R
 object Foreground {
     private const val CHANNEL = "background-work"
 
-    suspend fun show(worker: CoroutineWorker, id: Int, title: String, progress: Float? = null) {
+    /**
+     * The foreground type of the work: [processing] is a scan, which works on the phone and downloads nothing. Android
+     * 15 and later have a type for it, `mediaProcessing` (the owner, 2026-12-18: Google Play asks why the app uses
+     * each type). Downloads, and every work on Android 10 to 14, are `dataSync`. Android 8 and 9 have no types.
+     */
+    fun serviceType(sdk: Int, processing: Boolean): Int? = when {
+        sdk < Build.VERSION_CODES.Q -> null
+        processing && sdk >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+        else -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+    }
+
+    suspend fun show(worker: CoroutineWorker, id: Int, title: String, progress: Float? = null, processing: Boolean = false) {
         val context = worker.applicationContext
         channel(context)
         val notification = NotificationCompat.Builder(context, CHANNEL)
@@ -27,11 +38,8 @@ object Foreground {
             .setSilent(true)
             .apply { if (progress == null) setProgress(0, 0, true) else setProgress(PERCENT, (progress * PERCENT).toInt(), false) }
             .build()
-        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            ForegroundInfo(id, notification)
-        }
+        val info = serviceType(Build.VERSION.SDK_INT, processing)?.let { ForegroundInfo(id, notification, it) }
+            ?: ForegroundInfo(id, notification)
         // Android 12 and later can refuse a foreground start from the background (for example at 02:00). The work
         // then runs as plain background work, which Android can stop: it tries again later.
         try {
