@@ -47,6 +47,17 @@ wait_for() {
   echo "Not seen: $1"; return 1
 }
 
+# Types $1 in short pieces: the emulator loses characters of a long text sent at once.
+type_text() {
+  local text=$1
+  for ((i = 0; i < ${#text}; i += 6)); do adb shell input text "'${text:i:6}'"; sleep 0.3; done
+}
+
+# Closes the keyboard, if it shows: it covers the tabs.
+hide_keyboard() {
+  if adb shell dumpsys input_method | grep -q "mInputShown=true"; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
+}
+
 record() { adb shell screenrecord --time-limit "$2" "/sdcard/$1.mp4" & echo $! > "/tmp/rec-$1"; sleep 1; }
 stop() { kill -INT "$(cat "/tmp/rec-$1")" 2>/dev/null || true; sleep 3; adb pull "/sdcard/$1.mp4" "$OUT/$1.mp4"; }
 
@@ -63,10 +74,12 @@ sleep 5
 record download 170
 tap "Discover"
 tap "Search podcasts"
-adb shell input text "$FEED"
-sleep 2
+type_text "$FEED"
+wait_for "$FEED" 20
 tap "Subscribe to this feed"
-sleep 4
+wait_for "Subscribed" 60 || true
+sleep 3
+hide_keyboard
 tap "Up next"
 sleep 4
 adb shell cmd statusbar expand-notifications
