@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Records the two screen videos that Google Play asks for with the foreground service declarations (App content ›
+# Foreground service permissions): a download with its notification (dataSync) and playback with its media controls
+# (mediaPlayback). It runs on an emulator in the Play videos workflow. Each step finds the screen's text with
+# uiautomator, so that it does not depend on the screen's size.
+set -euo pipefail
+APK=${1:?apk}
+OUT=${2:?output folder}
+FEED=${FEED:-https://feeds.npr.org/510289/podcast.xml}
+PKG=com.biskyt.mypodplayer
+mkdir -p "$OUT"
+
+# The centre of the first node whose text or description has $1, from a dump of the screen.
+find_node() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+  adb shell cat /sdcard/ui.xml | python3 -c '
+import re, sys
+want = sys.argv[1]
+nodes = re.findall(r"<node [^>]*>", sys.stdin.read())
+def field(n, name):
+    m = re.search(name + r"=\"([^\"]*)\"", n)
+    return m.group(1) if m else ""
+# A node whose text or description is exactly the words first, then one that starts with them.
+for exact in (True, False):
+    hit = next((n for n in nodes for v in (field(n, "text"), field(n, "content-desc"))
+                if (v == want if exact else v.startswith(want))), None)
+    if hit:
+        x1, y1, x2, y2 = map(int, re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", hit).groups())
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+' "$1"
+}
+
+# Taps the first node with $1, waiting up to $2 seconds (default 30) for it.
+tap() {
+  for _ in $(seq 1 "${2:-30}"); do
+    xy=$(find_node "$1")
+    if [ -n "$xy" ]; then adb shell input tap $xy; echo "Tapped: $1"; return 0; fi
+    sleep 1
+  done
+  echo "Not found: $1"; adb shell cat /sdcard/ui.xml | head -c 4000; return 1
+}
+
+# Waits up to $2 seconds for a node with $1.
+wait_for() {
+  for _ in $(seq 1 "${2:-60}"); do [ -n "$(find_node "$1")" ] && return 0; sleep 1; done
+  echo "Not seen: $1"; return 1
+}
+
+record() { adb shell screenrecord --time-limit "$2" "/sdcard/$1.mp4" & echo $! > "/tmp/rec-$1"; sleep 1; }
+stop() { kill -INT "$(cat "/tmp/rec-$1")" 2>/dev/null || true; sleep 3; adb pull "/sdcard/$1.mp4" "$OUT/$1.mp4"; }
+
+adb install -r "$APK"
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
+adb shell settings put system screen_off_timeout 1800000
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard || true
+
+# 1. A download (dataSync): the user subscribes to a podcast. Its newest episode goes into Up next and downloads, with
+# a notification that shows its progress.
+adb shell am start -W -n "$PKG/.MainActivity"
+sleep 5
+record download 170
+tap "Discover"
+tap "Search podcasts"
+adb shell input text "$FEED"
+sleep 2
+tap "Subscribe to this feed"
+sleep 4
+tap "Up next"
+sleep 4
+adb shell cmd statusbar expand-notifications
+sleep 8
+adb shell cmd statusbar collapse
+# Back in the app while the download goes on.
+sleep 4
+adb shell input keyevent KEYCODE_HOME
+sleep 2
+adb shell cmd statusbar expand-notifications
+sleep 8
+adb shell cmd statusbar collapse
+adb shell am start -n "$PKG/.MainActivity"
+sleep 3
+stop download
+
+# The episode must be on the phone before it plays: nothing in Up next streams.
+for _ in $(seq 1 120); do
+  adb shell dumpsys notification --noredact | grep -q "Download:" || break
+  sleep 5
+done
+
+# 2. Playback (mediaPlayback): the episode plays, the app goes to the home screen, and the player's media controls stay
+# in the notification shade and on the lock screen.
+record playback 120
+tap "Play" 30
+sleep 8
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+adb shell cmd statusbar expand-notifications
+sleep 10
+adb shell cmd statusbar collapse
+sleep 2
+adb shell input keyevent KEYCODE_SLEEP
+sleep 2
+adb shell input keyevent KEYCODE_WAKEUP
+sleep 8
+adb shell wm dismiss-keyguard || true
+adb shell am start -n "$PKG/.MainActivity"
+sleep 5
+stop playback
+ls -la "$OUT"
