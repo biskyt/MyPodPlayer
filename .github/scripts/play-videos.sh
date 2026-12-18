@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Records the two screen videos that Google Play asks for with the foreground service declarations (App content ›
 # Foreground service permissions): a download with its notification (dataSync) and playback with its media controls
-# (mediaPlayback). It runs on an emulator in the Play videos workflow. Each step finds the screen's text with
+# (mediaPlayback), and a scan with its notification (mediaProcessing). It runs on an emulator in the Play videos workflow. Each step finds the screen's text with
 # uiautomator, so that it does not depend on the screen's size.
 set -euo pipefail
 APK=${1:?apk}
@@ -108,4 +108,24 @@ adb shell wm dismiss-keyguard || true
 adb shell am start -n "$PKG/.MainActivity"
 sleep 5
 stop playback
+
+# 3. A scan (mediaProcessing on Android 15 and later): the app finds the adverts in the downloaded episode on the phone.
+# Its notification shows the step and how far it is. The scan waits for its models' first download.
+adb shell input keyevent KEYCODE_MEDIA_PAUSE
+record scan 150
+adb shell am start -n "$PKG/.MainActivity"
+sleep 3
+tap "Planet Money" 20 || true
+sleep 3
+tap "Scan for ads" 10 || true
+for _ in $(seq 1 60); do
+  adb shell dumpsys notification --noredact | grep -q "Scan\|Transcript\|Download" && break
+  sleep 2
+done
+sleep 5
+adb shell cmd statusbar expand-notifications
+sleep 12
+adb shell cmd statusbar collapse
+sleep 3
+stop scan
 ls -la "$OUT"

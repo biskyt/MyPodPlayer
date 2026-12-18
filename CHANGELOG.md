@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.3
+- Advert scans run as media processing on Android 15 and later.
+
 ## 1.1.2
 - The mini player now shows the episode that plays after the last one ended while you were away.
 

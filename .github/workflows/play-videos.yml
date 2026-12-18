@@ -1,7 +1,7 @@
 name: Play videos
 
 # The screen videos that Google Play asks for with the foreground service declarations (App content › Foreground
-# service permissions): a download (dataSync) and playback (mediaPlayback). By hand from the Actions tab, and when
+# service permissions): a download (dataSync), playback (mediaPlayback) and a scan (mediaProcessing). By hand from the Actions tab, and when
 # this workflow or its script changes.
 on:
   workflow_dispatch:
@@ -40,7 +40,8 @@ jobs:
       - name: Record the videos
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          # Android 15: scans are mediaProcessing from this version.
+          api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_6
