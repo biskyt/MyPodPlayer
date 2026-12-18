@@ -59,7 +59,13 @@ hide_keyboard() {
 }
 
 record() { adb shell screenrecord --time-limit "$2" "/sdcard/$1.mp4" & echo $! > "/tmp/rec-$1"; sleep 1; }
-stop() { kill -INT "$(cat "/tmp/rec-$1")" 2>/dev/null || true; sleep 3; adb pull "/sdcard/$1.mp4" "$OUT/$1.mp4"; }
+# Stops the recording on the emulator, so that screenrecord writes the file's index, then copies the video.
+stop() {
+  adb shell pkill -INT screenrecord || true
+  for _ in $(seq 1 20); do adb shell pidof screenrecord >/dev/null || break; sleep 1; done
+  wait "$(cat "/tmp/rec-$1")" 2>/dev/null || true
+  adb pull "/sdcard/$1.mp4" "$OUT/$1.mp4"
+}
 
 adb install -r "$APK"
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
@@ -71,13 +77,13 @@ adb shell wm dismiss-keyguard || true
 # a notification that shows its progress.
 adb shell am start -W -n "$PKG/.MainActivity"
 sleep 5
-record download 170
+record download 180
 tap "Discover"
 tap "Search podcasts"
 type_text "$FEED"
 wait_for "$FEED" 20
 tap "Subscribe to this feed"
-wait_for "Subscribed" 60 || true
+wait_for "Subscribed" 15 || true
 sleep 3
 hide_keyboard
 tap "Up next"

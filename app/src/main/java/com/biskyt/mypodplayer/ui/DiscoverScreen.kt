@@ -39,12 +39,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.search.FoundShow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -61,6 +63,7 @@ fun DiscoverScreen(container: AppContainer) {
     val subscribedUrls = subscribed.map { it.feedUrl }.toSet()
     val settings by container.settings.settings.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
     val message = LocalMessage.current
     val looksLikeUrl = query.trim().startsWith("http")
 
@@ -70,19 +73,26 @@ fun DiscoverScreen(container: AppContainer) {
     }
     LaunchedEffect(query, settings?.country) {
         val term = query.trim()
+        // A new search, or a feed address: an earlier search's error no longer applies.
+        error = null
         if (term.length < 2 || looksLikeUrl) {
             results = null
+            loading = false
             return@LaunchedEffect
         }
         delay(400)
         loading = true
-        error = null
-        results = runCatching { container.directory.search(term, settings?.country ?: "GB") }
-            .onFailure { error = "The search did not work: ${it.message}" }.getOrNull()
-        loading = false
+        try {
+            results = failureOf { container.directory.search(term, settings?.country ?: "GB") }
+                .onFailure { error = "The search did not work: ${it.message}" }.getOrNull()
+        } finally {
+            loading = false
+        }
     }
 
     fun subscribe(url: String, title: String) {
+        // The keyboard covered the "Subscribed" message (the owner's Play videos, 2026-12-18).
+        keyboard?.hide()
         adding += url
         scope.launch {
             runCatching { container.feeds.subscribe(url) }
@@ -163,3 +173,10 @@ private fun FoundRow(show: FoundShow, subscribed: Boolean, adding: Boolean, onSu
         }
     }
 }
+
+/**
+ * Runs [block] and gives its result or its failure. A cancellation is not a failure: the search stops when the user
+ * types on, and before 1.1.3 that showed "The search did not work: The coroutine scope left the composition".
+ */
+internal suspend fun <T> failureOf(block: suspend () -> T): Result<T> =
+    runCatching { block() }.onFailure { if (it is CancellationException) throw it }
