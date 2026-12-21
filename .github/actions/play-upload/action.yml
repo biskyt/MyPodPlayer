@@ -13,8 +13,8 @@ inputs:
     description: The versionName, for example 1.0.9.
     required: true
   status:
-    description: draft (sent by hand from Play Console; the only status that Play takes before the app is published) or completed (to testers after Play's review).
-    default: draft
+    description: completed (to testers after Play's review; the app is on Play) or draft (sent by hand from Play Console).
+    default: completed
   notes-language:
     description: The language of "What's new" (one of the store listing's languages).
     default: en-GB

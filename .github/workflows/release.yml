@@ -141,14 +141,14 @@ jobs:
           retention-days: 90
 
       # After the GitHub release, so that a problem at Play does not stop it. Skipped without the service account secret.
-      # Play takes only a draft release until the app is published, so each release is a draft by default: send it to
-      # testers from Play Console. Once the app is on Play, set the repository variable PLAY_RELEASE_STATUS to
-      # "completed", and each release then goes to testers after Play's review.
+      # The app is on Play (the owner, 2026-12-21: "all releases should be published not left as draft"), so each
+      # release goes to the closed testers after Play's review. The repository variable PLAY_RELEASE_STATUS ("draft")
+      # can still hold a release back.
       - name: Upload to Google Play (closed testing)
         if: env.HAS_PLAY_ACCOUNT == 'true'
         uses: ./.github/actions/play-upload
         with:
           service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           version: ${{ steps.version.outputs.version }}
-          status: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}
+          status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
           notes-language: ${{ vars.PLAY_NOTES_LANGUAGE || 'en-GB' }}
