@@ -316,6 +316,22 @@ class QueueAndFilesTest {
     }
 
     @Test
+    fun deletingAFailedDownloadKeepsItOutOfUpNext() = runBlocking {
+        val db = container.db
+        // The owner (2026-12-21): only downloads are in Up next. A failed download's Delete takes it out for good: the
+        // next try after 6 hours must not bring it back.
+        val show = db.shows().insert(ShowEntity(feedUrl = "https://f.example/rss", title = "F"))
+        val id = db.episodes().insertAll(listOf(episode(show, 1))).single()
+        container.queue.replaceAll(listOf(id))
+        db.episodes().setDownloadFailed(id, "No answer", 0)
+        container.removeFromQueue(id)
+        assertEquals(emptyList<Long>(), container.queue.ids())
+        assertEquals(DownloadState.REMOVED, db.episodes().get(id)!!.download)
+        container.topUpDownloads(setOf(show))
+        assertEquals(emptyList<Long>(), container.queue.ids())
+    }
+
+    @Test
     fun aPriorityChangeDoesNotLeaveAnotherShowTwiceInARow() = runBlocking {
         val db = container.db
         // As in the owner's Up next (2026-12-15): G's episode stood between two of R's. G's new priority takes it out

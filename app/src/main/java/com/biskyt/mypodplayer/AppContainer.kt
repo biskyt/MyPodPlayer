@@ -22,6 +22,7 @@ import com.biskyt.mypodplayer.data.EpisodeBrief
 import com.biskyt.mypodplayer.data.FeedRepository
 import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.IN_QUEUE
+import com.biskyt.mypodplayer.data.IN_UP_NEXT
 import com.biskyt.mypodplayer.data.PodDatabase
 import com.biskyt.mypodplayer.data.QueueRepository
 import com.biskyt.mypodplayer.data.RETRY_FAILED_MS
@@ -31,6 +32,8 @@ import com.biskyt.mypodplayer.data.SettingsRepository
 import com.biskyt.mypodplayer.data.ShowEntity
 import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.player.LastPlayed
+import com.biskyt.mypodplayer.player.PlaybackEvents
+import com.biskyt.mypodplayer.player.Removed
 import com.biskyt.mypodplayer.player.SkipLog
 import com.biskyt.mypodplayer.work.Jobs
 import com.biskyt.mypodplayer.work.episodeFiles
@@ -218,19 +221,23 @@ class AppContainer(
 
     /**
      * Takes an episode out of the queue. Every unplayed download is in the queue, so its download goes too: the
-     * top-up then leaves it (REMOVED).
+     * top-up then leaves it (REMOVED). The player's own episode goes too (the owner, 2026-12-21: "If the episode is
+     * currently playing, it should immediately stop playing, and playback should switch to the next available item"):
+     * the player goes on with the next downloaded episode in Up next, or stops when there is none.
      */
     suspend fun removeFromQueue(episodeId: Long) {
-        if (episodeId !in queue.ids()) {
-            // Delete on an episode that left Up next (played, with "Delete played downloads" off) deletes its download.
-            if (db.episodes().get(episodeId)?.download in IN_QUEUE) deleteDownload(episodeId, byUser = true)
-            return
+        val inQueue = episodeId in queue.ids()
+        if (queue.playingId() == episodeId) {
+            // Read first, as at an episode's end: the episode then leaves the queue. A preview has no next one.
+            val next = if (inQueue) queue.nextAfter(episodeId)?.takeIf { it != episodeId } else null
+            if (next == null) LastPlayed.clear(context) else LastPlayed.set(context, next)
+            queue.stoppedPlaying()
+            PlaybackEvents.removals.tryEmit(Removed(episodeId, next))
         }
-        queue.remove(episodeId)
-        // The episode that the player has keeps its file: it can still play.
-        if (queue.isPlaying(episodeId)) return
-        val download = db.episodes().get(episodeId)?.download ?: return
-        if (download in IN_QUEUE) deleteDownload(episodeId, byUser = true)
+        if (inQueue) queue.remove(episodeId)
+        // Delete on an episode that left Up next (played, with "Delete played downloads" off) deletes its download too.
+        // A failed download's part goes, and it is REMOVED, so that the next try does not bring it back.
+        if (db.episodes().get(episodeId)?.download in IN_UP_NEXT) deleteDownload(episodeId, byUser = true)
     }
 
     suspend fun analyse(episodeId: Long) = analyse(listOf(episodeId))
