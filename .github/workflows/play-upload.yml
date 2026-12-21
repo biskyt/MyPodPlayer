@@ -53,5 +53,5 @@ jobs:
         with:
           service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           version: ${{ steps.bundle.outputs.version }}
-          status: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}
+          status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
           notes-language: ${{ vars.PLAY_NOTES_LANGUAGE || 'en-GB' }}
