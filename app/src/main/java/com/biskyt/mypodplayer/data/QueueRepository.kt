@@ -350,3 +350,9 @@ class QueueRepository(private val db: PodDatabase, private val lastPlayed: () ->
 
 /** The download states of an episode that is in the queue: it downloads, waits to download, or is downloaded. */
 val IN_QUEUE = setOf(DownloadState.QUEUED, DownloadState.RUNNING, DownloadState.DONE)
+
+/**
+ * The download states of an episode in Up next: a download done, waiting or running, or one that failed all its tries
+ * and waits for the next (the owner, 2026-12-21: only downloads are in Up next).
+ */
+val IN_UP_NEXT = IN_QUEUE + DownloadState.FAILED

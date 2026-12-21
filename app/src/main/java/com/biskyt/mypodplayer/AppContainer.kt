@@ -22,6 +22,7 @@ import com.biskyt.mypodplayer.data.EpisodeBrief
 import com.biskyt.mypodplayer.data.FeedRepository
 import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.IN_QUEUE
+import com.biskyt.mypodplayer.data.IN_UP_NEXT
 import com.biskyt.mypodplayer.data.PodDatabase
 import com.biskyt.mypodplayer.data.QueueRepository
 import com.biskyt.mypodplayer.data.RETRY_FAILED_MS
@@ -235,7 +236,8 @@ class AppContainer(
         }
         if (inQueue) queue.remove(episodeId)
         // Delete on an episode that left Up next (played, with "Delete played downloads" off) deletes its download too.
-        if (db.episodes().get(episodeId)?.download in IN_QUEUE) deleteDownload(episodeId, byUser = true)
+        // A failed download's part goes, and it is REMOVED, so that the next try does not bring it back.
+        if (db.episodes().get(episodeId)?.download in IN_UP_NEXT) deleteDownload(episodeId, byUser = true)
     }
 
     suspend fun analyse(episodeId: Long) = analyse(listOf(episodeId))

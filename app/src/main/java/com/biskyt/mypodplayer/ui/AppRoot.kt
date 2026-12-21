@@ -58,7 +58,7 @@ import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.EpisodeEntity
 import com.biskyt.mypodplayer.data.EpisodeRow
-import com.biskyt.mypodplayer.data.IN_QUEUE
+import com.biskyt.mypodplayer.data.IN_UP_NEXT
 import com.biskyt.mypodplayer.player.PlaybackEvents
 import com.biskyt.mypodplayer.player.PlayerConnection
 import com.biskyt.mypodplayer.ui.theme.PodTheme
@@ -310,16 +310,12 @@ private fun rememberEpisodeActions(
                 add(withEpisode("Back to its turn") { container.queue.addByRule(it) })
                 add(withEpisode("Move to the end") { container.queue.playLast(it) })
                 // One Delete (the owner, 2026-12-13): every download is in Up next, so the delete takes it out too. The
-                // episode that plays now has it too: the player goes on with the next one (the owner, 2026-12-21).
-                val downloaded = row.download in IN_QUEUE
-                add(
-                    EpisodeAction(
-                        if (downloaded) "Delete" else "Remove from Up next",
-                        if (downloaded) EpisodeAction.Role.DELETE else EpisodeAction.Role.OTHER,
-                    ) {
-                        scope.launch { container.removeFromQueue(row.id) }
-                    },
-                )
+                // episode that plays now has it too: the player goes on with the next one (the owner, 2026-12-21). An
+                // episode with no download is not in Up next, so it has no Delete (the owner, 2026-12-21: no "Remove
+                // from Up next"). A failed download stays in Up next until the next try, and its Delete keeps it out.
+                if (row.download in IN_UP_NEXT) {
+                    add(EpisodeAction("Delete", EpisodeAction.Role.DELETE) { scope.launch { container.removeFromQueue(row.id) } })
+                }
                 row.failureReason?.let { why ->
                     add(EpisodeAction("Why the download failed") { message(why) })
                 }
