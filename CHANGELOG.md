@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.4
+- Delete on the episode that plays now stops it and plays the next one in Up next.
+
 ## 1.1.3
 - Discover no longer shows a false error while you type a search.
 - The keyboard closes when you subscribe, so the message shows.

@@ -68,6 +68,71 @@ class PlaybackServiceTest {
         assertEquals(20_000L, pausedAt(on = false))
     }
 
+    /**
+     * The owner (2026-12-21): Delete on the episode that plays takes it out of Up next and stops it at once, and the
+     * player goes on with the next episode in Up next. The last one deleted stops the player.
+     */
+    @Test
+    fun deletingThePlayersEpisodeGoesOnWithTheNext() {
+        val app = ApplicationProvider.getApplicationContext<PodApp>()
+        val c = app.container
+        withService { service ->
+            val player = service.session!!.player
+            val ids = kotlinx.coroutines.runBlocking {
+                val show = c.db.shows().insert(com.biskyt.mypodplayer.data.ShowEntity(feedUrl = "https://d.example/rss", title = "D"))
+                val ids = c.db.episodes().insertAll(
+                    (1..2).map {
+                        com.biskyt.mypodplayer.data.EpisodeEntity(
+                            showId = show,
+                            guid = "$it",
+                            title = "E$it",
+                            audioUrl = "https://d.example/$it.mp3",
+                            publishedAt = it * 1000L,
+                        )
+                    },
+                )
+                ids.forEach { id ->
+                    val file = File.createTempFile("episode", ".wav").apply { writeBytes(silentWav(60)) }
+                    c.db.episodes().setDownload(id, com.biskyt.mypodplayer.data.DownloadState.DONE, file.length(), file.path)
+                }
+                c.queue.replaceAll(ids)
+                val first = PlaybackService.itemFor(c, ids[0])!!
+                player.setMediaItems(first.mediaItems, 0, 0)
+                ids
+            }
+            player.prepare()
+            player.play()
+            val looper = shadowOf(android.os.Looper.getMainLooper())
+
+            // The player's steps read the database on other threads: run the main thread until [done], for up to 5 s.
+            fun until(done: () -> Boolean) {
+                val end = System.currentTimeMillis() + 5_000
+                while (!done() && System.currentTimeMillis() < end) {
+                    looper.idleFor(java.time.Duration.ofMillis(100))
+                    Thread.sleep(20)
+                }
+            }
+            until { c.queue.isPlaying(ids[0]) }
+            assertEquals(ids[0].toString(), player.currentMediaItem?.mediaId)
+
+            kotlinx.coroutines.runBlocking { c.removeFromQueue(ids[0]) }
+            until { player.currentMediaItem?.mediaId == ids[1].toString() && c.queue.isPlaying(ids[1]) }
+            assertEquals(ids[1].toString(), player.currentMediaItem?.mediaId)
+            assertTrue(player.playWhenReady)
+            assertEquals(listOf(ids[1]), kotlinx.coroutines.runBlocking { c.queue.ids() })
+            assertEquals(
+                com.biskyt.mypodplayer.data.DownloadState.REMOVED,
+                kotlinx.coroutines.runBlocking { c.db.episodes().get(ids[0])!!.download },
+            )
+
+            // The last one: the player stops, and offers nothing.
+            kotlinx.coroutines.runBlocking { c.removeFromQueue(ids[1]) }
+            until { player.mediaItemCount == 0 }
+            assertEquals(0, player.mediaItemCount)
+            assertEquals(null, LastPlayed.get(app))
+        }
+    }
+
     /** The pauses that go back: the user's, a lost audio focus and headphones that come out. Not the end of an episode. */
     @Test
     fun theReasonsToGoBack() {

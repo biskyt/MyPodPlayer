@@ -310,30 +310,21 @@ private fun rememberEpisodeActions(
                 add(withEpisode("Back to its turn") { container.queue.addByRule(it) })
                 add(withEpisode("Move to the end") { container.queue.playLast(it) })
                 // One Delete (the owner, 2026-12-13): every download is in Up next, so the delete takes it out too. The
-                // episode that plays now stays in the list until it ends.
+                // episode that plays now has it too: the player goes on with the next one (the owner, 2026-12-21).
                 val downloaded = row.download in IN_QUEUE
-                if (row.id != connection.playingId.value) {
-                    add(
-                        EpisodeAction(
-                            if (downloaded) "Delete" else "Remove from Up next",
-                            if (downloaded) EpisodeAction.Role.DELETE else EpisodeAction.Role.OTHER,
-                        ) {
-                            scope.launch { container.removeFromQueue(row.id) }
-                        },
-                    )
-                }
+                add(
+                    EpisodeAction(
+                        if (downloaded) "Delete" else "Remove from Up next",
+                        if (downloaded) EpisodeAction.Role.DELETE else EpisodeAction.Role.OTHER,
+                    ) {
+                        scope.launch { container.removeFromQueue(row.id) }
+                    },
+                )
                 row.failureReason?.let { why ->
                     add(EpisodeAction("Why the download failed") { message(why) })
                 }
                 if (row.download in listOf(DownloadState.NONE, DownloadState.FAILED, DownloadState.REMOVED)) {
                     add(EpisodeAction("Download", EpisodeAction.Role.DOWNLOAD) { scope.launch { container.download(listOf(row.id)) } })
-                } else if (row.id == connection.playingId.value) {
-                    // Delete above leaves out the episode that plays now: it can still delete its download.
-                    add(
-                        EpisodeAction("Delete the download", EpisodeAction.Role.DELETE) {
-                            scope.launch { container.deleteDownload(row.id, byUser = true) }
-                        }
-                    )
                 }
                 if (row.download == DownloadState.DONE) {
                     // Both levels, whatever the podcast's scan level (the owner, 2026-12-14). The episode keeps the

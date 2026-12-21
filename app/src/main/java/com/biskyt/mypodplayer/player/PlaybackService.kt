@@ -61,7 +61,13 @@ object PlaybackEvents {
     /** An episode in Up next that the player refused to stream, as its download is not done (its id). */
     internal val refused = MutableSharedFlow<Long>(extraBufferCapacity = 4)
     val notDownloaded: SharedFlow<Long> = refused
+
+    /** The user deleted the player's episode: the player goes on with [Removed.next], or stops. */
+    internal val removals = MutableSharedFlow<Removed>(extraBufferCapacity = 4)
 }
+
+/** An episode that the user deleted ([id]), and the next downloaded one in Up next, if any ([next]). */
+data class Removed(val id: Long, val next: Long?)
 
 /**
  * True for a pause after which the player goes back a little (Settings › Go back 3 seconds after a pause): the user's
@@ -162,6 +168,7 @@ class PlaybackService : MediaLibraryService() {
                 backOnPause = s.backOnPause
             }
         }
+        scope.launch { PlaybackEvents.removals.collect { if (exo.currentMediaItem?.episodeId == it.id) switchAfterRemoval(it.next) } }
         session = MediaLibrarySession.Builder(this, SkipPlayer(), Callback()).setSessionActivity(openApp()).build()
     }
 
@@ -408,6 +415,24 @@ class PlaybackService : MediaLibraryService() {
         exo.setMediaItems(next.mediaItems, next.startIndex, next.startPositionMs)
         exo.prepare()
         exo.play()
+    }
+
+    /**
+     * The user deleted the episode that the player has: the player goes on with [nextId] at once, playing if it played
+     * (the owner, 2026-12-21). With no next episode, it stops.
+     */
+    private suspend fun switchAfterRemoval(nextId: Long?) {
+        val playing = exo.playWhenReady
+        val next = nextId?.let { itemFor(container, it) }
+        if (next == null) {
+            exo.stop()
+            exo.clearMediaItems()
+            current = null
+            return
+        }
+        exo.setMediaItems(next.mediaItems, next.startIndex, next.startPositionMs)
+        exo.prepare()
+        exo.playWhenReady = playing
     }
 
     companion object {
