@@ -133,7 +133,6 @@ class DownloadRecoveryTest {
         container.deleteDownload(id, byUser = true)
         // The stopped worker then writes its state: it must not undo the delete.
         container.db.episodes().requeue(id, 4_000)
-        container.db.episodes().setDownloadProgress(id, 5_000)
         val after = container.db.episodes().get(id)!!
         assertEquals(DownloadState.REMOVED, after.download)
         assertEquals(0L, after.downloadedBytes)

@@ -109,6 +109,8 @@ data class AppBackup(
         /** Makes the backup of the app as it is now. */
         suspend fun make(container: AppContainer): AppBackup {
             val db = container.db
+            // The episode that plays has its latest place only as a kept one.
+            container.places.settle()
             val queue = container.queue.ids()
             val inQueue = queue.toSet()
             val states = db.episodes().withState()

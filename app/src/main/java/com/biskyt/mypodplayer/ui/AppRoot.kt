@@ -38,7 +38,6 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +51,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.ads.AdSettings
 import com.biskyt.mypodplayer.data.AnalysisState
@@ -89,7 +89,7 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
     // upright keeps them at the bottom.
     val wide = size.height > 0 && size.width >= size.height * RAIL_RATIO
     val twoPanes = width >= TWO_PANES_DP
-    val playingId by connection.playingId.collectAsState()
+    val playingId by connection.playingId.collectAsStateWithLifecycle()
     val playerBeside = playerBeside(twoPanes, nav.tab, nav.showId, playingId)
     // No mini player while the full player is open or beside the list (the open Fold held upright).
     val showMini = !nav.playerOpen && !playerBeside
@@ -115,7 +115,11 @@ fun AppRoot(container: AppContainer, connection: PlayerConnection) = PodTheme {
     val playing = rememberRow(container, playingId)
     // An open episode's page has its own show's colours; else the playing show's.
     val page = rememberRow(container, nav.episodeId)
-    CompositionLocalProvider(LocalMessage provides message, LocalOpenEpisode provides { nav.episodeId = it }) {
+    CompositionLocalProvider(
+        LocalMessage provides message,
+        LocalOpenEpisode provides { nav.episodeId = it },
+        LocalLive provides container.live,
+    ) {
         // The full player has its own: two blurs at once would cost twice the drawing. While it slides up, the ground
         // shows under it.
         Ambient(ambientArt(nav.playerOpen && !playerBeside, page, playing))

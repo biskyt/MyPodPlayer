@@ -64,9 +64,20 @@ data class ShowEntity(
      * are new, and the older ones are its back catalogue. Set when the show changes to Hybrid, to its newest episode's.
      */
     val newSince: Long? = null,
+    /**
+     * What the feed's host said of the feed's file at the last whole read (database version 12): the next check asks
+     * only for a file that changed since ([FeedRepository.refreshAll]). Null: the host gave none.
+     */
+    val etag: String? = null,
+    val lastModified: String? = null,
+    /** When the feed's whole file was last read: after [FULL_CHECK_MS], a check reads it whole again. */
+    @ColumnInfo(defaultValue = "0") val fetchedAt: Long = 0,
 ) {
     val rule get() = ShowRule(priority, lastTurn)
 }
+
+/** A check asks a host only for a changed feed for this long after the last whole read: then it reads it whole again. */
+const val FULL_CHECK_MS = 7 * 86_400_000L
 
 /** A download that failed all its tries is tried again by the next top-up after this time: 6 hours. */
 const val RETRY_FAILED_MS = 6 * 3_600_000L
@@ -147,6 +158,15 @@ data class EpisodeEntity(
     /** The download is a new copy with other inserted adverts: the next scan only compares, and moves the parts ([ShowTime]). */
     @ColumnInfo(defaultValue = "0") val moveMarkers: Boolean = false,
 )
+
+/**
+ * The player's place while it plays (database version 12), saved each few seconds. No list reads this table, so a save
+ * here makes no list read again, as a save in the episode table does. The episode's own place is saved at a pause, at
+ * a change of episode and when the player ends. After the app's process ended while it played, this row has the later
+ * place (`PodDatabase.KeepPlace`).
+ */
+@Entity(tableName = "place")
+data class SavedPlace(@PrimaryKey val episodeId: Long, val positionMs: Long, val at: Long)
 
 @Entity(tableName = "queue")
 data class QueueEntry(
@@ -319,6 +339,10 @@ interface ShowDao {
     @Update
     suspend fun update(show: ShowEntity)
 
+    /** A check found the feed's file not changed: only the check's time and result are saved. */
+    @Query("UPDATE show SET checkedAt = :at, checkError = NULL WHERE id = :id")
+    suspend fun setChecked(id: Long, at: Long)
+
     @Query("UPDATE show SET checkError = :error WHERE id = :id")
     suspend fun setCheckError(id: Long, error: String?)
 
@@ -407,10 +431,6 @@ interface EpisodeDao {
     @Query("UPDATE episode SET download = :state, downloadedBytes = :bytes, filePath = :path WHERE id = :id")
     suspend fun setDownload(id: Long, state: DownloadState, bytes: Long, path: String?)
 
-    /** A download's bytes so far, only while it runs: a delete by the user during the download must stay. */
-    @Query("UPDATE episode SET downloadedBytes = :bytes WHERE id = :id AND download = 'RUNNING'")
-    suspend fun setDownloadProgress(id: Long, bytes: Long)
-
     /** A stopped download waits for its next try, only while it runs: a delete by the user must stay. */
     @Query("UPDATE episode SET download = 'QUEUED', downloadedBytes = :bytes WHERE id = :id AND download = 'RUNNING'")
     suspend fun requeue(id: Long, bytes: Long)
@@ -476,9 +496,6 @@ interface EpisodeDao {
 
     @Query("SELECT DISTINCT showId FROM episode WHERE id IN (:ids)")
     suspend fun showIdsOf(ids: List<Long>): List<Long>
-
-    @Query("UPDATE episode SET analysisNote = :step, analysisProgress = :progress WHERE id = :id")
-    suspend fun setAnalysisProgress(id: Long, step: String, progress: Float)
 
     /** Downloads with no finished scan, and none that runs now: never scanned, waiting or failed. */
     @Query(Reads.UNSCANNED)
@@ -570,9 +587,40 @@ interface QueueDao {
     }
 }
 
+@Dao
+interface PlaceDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(place: SavedPlace)
+
+    @Query("SELECT * FROM place ORDER BY at DESC LIMIT 1")
+    suspend fun get(): SavedPlace?
+
+    @Query("DELETE FROM place")
+    suspend fun clear()
+
+    @Query(PLACE_TO_EPISODE)
+    suspend fun toEpisode()
+
+    /** The kept place becomes its episode's place ([PLACE_TO_EPISODE]), and goes. */
+    @Transaction
+    suspend fun settle() {
+        toEpisode()
+        clear()
+    }
+}
+
+/**
+ * Gives a kept place ([SavedPlace]) to its episode. Not when the episode's place was set later (a mark as played or
+ * not played). A played episode that plays again gets its place too.
+ */
+private const val PLACE_TO_EPISODE =
+    "UPDATE episode SET positionMs = (SELECT positionMs FROM place WHERE episodeId = episode.id), " +
+        "playedAt = (SELECT at FROM place WHERE episodeId = episode.id) " +
+        "WHERE id IN (SELECT episodeId FROM place WHERE at > COALESCE(episode.playedAt, 0))"
+
 @Database(
-    entities = [ShowEntity::class, EpisodeEntity::class, QueueEntry::class],
-    version = 11,
+    entities = [ShowEntity::class, EpisodeEntity::class, QueueEntry::class, SavedPlace::class],
+    version = 12,
     exportSchema = true,
     autoMigrations = [
         // 2: each show's play order (newest or oldest unplayed first), from the column's default.
@@ -595,6 +643,8 @@ interface QueueDao {
         AutoMigration(from = 9, to = 10),
         // 11: indexes for the reads that the lists repeat (a show's page in its order, the downloads, the scans).
         AutoMigration(from = 10, to = 11),
+        // 12: the player's place in its own table, and what a feed's host said of its file (the owner, 2026-12-23).
+        AutoMigration(from = 11, to = 12),
     ],
 )
 @TypeConverters(Converters::class)
@@ -644,11 +694,24 @@ abstract class PodDatabase : RoomDatabase() {
 
     abstract fun queue(): QueueDao
 
-    companion object {
-        fun open(context: Context, inMemory: Boolean = false): PodDatabase = if (inMemory) {
-            Room.inMemoryDatabaseBuilder(context, PodDatabase::class.java).allowMainThreadQueries().build()
-        } else {
-            Room.databaseBuilder(context, PodDatabase::class.java, "pods.db").build()
+    abstract fun place(): PlaceDao
+
+    /**
+     * When the database opens, before any read: a place that the player kept while it played ([SavedPlace]) becomes
+     * its episode's place. The app's process ended before a pause saved it. A later mark as played or not played wins.
+     */
+    private object KeepPlace : Callback() {
+        override fun onOpen(db: SupportSQLiteDatabase) {
+            db.execSQL(PLACE_TO_EPISODE)
+            db.execSQL("DELETE FROM place")
         }
+    }
+
+    companion object {
+        fun open(context: Context, inMemory: Boolean = false, name: String = "pods.db"): PodDatabase = if (inMemory) {
+            Room.inMemoryDatabaseBuilder(context, PodDatabase::class.java).allowMainThreadQueries()
+        } else {
+            Room.databaseBuilder(context, PodDatabase::class.java, name)
+        }.addCallback(KeepPlace).build()
     }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.6
+- The app uses less battery while an episode plays, downloads or scans: the lists no longer read the database again each few seconds.
+- The screens do no work while the app is not on the screen.
+- A check for new episodes downloads a feed only when it changed. It reads each feed in full one time each week.
+
 ## 1.1.5
 - Up next, Podcasts and a podcast's page stay quick with thousands of episodes, also while an episode plays, downloads or scans.
 - The app opens with less work.

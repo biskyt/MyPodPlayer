@@ -82,6 +82,9 @@ class MigrationTest {
                 emptySet<String>(),
                 setOf("index_episode_showId_publishedAt", "index_episode_download_showId", "index_episode_analysis") - indexes,
             )
+            // Version 12: no kept place yet, and no feed has a tag.
+            assertEquals(null, room.place().get())
+            assertEquals(listOf(null, null, null), (1L..3L).map { room.shows().get(it)!!.etag })
             // The queue keeps its order, in turn order.
             assertEquals(
                 listOf(3L to 0L, 2L to Priorities.STEP, 1L to 2 * Priorities.STEP),

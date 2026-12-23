@@ -36,7 +36,6 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -48,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.work.WorkManager
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.BuildConfig
@@ -69,7 +69,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(container: AppContainer) {
-    val settings by container.settings.settings.collectAsState(initial = null)
+    val settings by container.settings.settings.collectAsStateWithLifecycle(initialValue = null)
     val s = settings ?: return
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -260,7 +260,7 @@ private fun ModelFilesRow(container: AppContainer, files: ModelFiles, name: Stri
     val context = LocalContext.current
     val work by remember(files.key) {
         WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(files.key)
-    }.collectAsState(initial = emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
     val running = work.firstOrNull { !it.state.isFinished }
     val size = Formatter.formatShortFileSize(context, files.totalBytes)
     when {
@@ -385,10 +385,10 @@ private fun Group(title: String, content: @Composable () -> Unit) {
 @Composable
 private fun ScansCard(container: AppContainer, s: Settings, onTime: () -> Unit) {
     val episodes = container.db.episodes()
-    val ready by remember { episodes.observeQueuedScans(listOf(AnalysisState.DONE)) }.collectAsState(initial = 0)
+    val ready by remember { episodes.observeQueuedScans(listOf(AnalysisState.DONE)) }.collectAsStateWithLifecycle(initialValue = 0)
     val waiting by remember {
         episodes.observeQueuedScans(listOf(AnalysisState.WAITING, AnalysisState.RUNNING))
-    }.collectAsState(initial = 0)
+    }.collectAsStateWithLifecycle(initialValue = 0)
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = CARD_ALPHA),

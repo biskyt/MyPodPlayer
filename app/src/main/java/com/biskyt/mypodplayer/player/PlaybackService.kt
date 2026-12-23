@@ -40,6 +40,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -86,7 +87,8 @@ val MediaItem.episodeId: Long? get() = mediaId.toLongOrNull()
 
 /**
  * Plays one episode at a time. When it ends, it is marked as played and the next episode in the queue starts. The
- * parts that the episode's show skips are skipped as they come. The place is saved every few seconds, and at a pause.
+ * parts that the episode's show skips are skipped as they come. The place is kept every few seconds ([keepPlace]), and
+ * saved with the episode at a pause.
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
@@ -363,13 +365,13 @@ class PlaybackService : MediaLibraryService() {
         exo.seekTo(skipped?.endMs ?: back)
     }
 
-    /** While playing: skips the parts to skip, and saves the place every [SAVE_EVERY] checks. */
+    /** While playing: skips the parts to skip, and keeps the place every [KEEP_EVERY] checks. */
     private suspend fun watchLoop() {
         var ticks = 0
         while (true) {
             delay(WATCH_MS)
             val episode = current ?: continue
-            if (++ticks % SAVE_EVERY == 0) savePlace()
+            if (++ticks % KEEP_EVERY == 0) keepPlace()
             val position = exo.currentPosition
             // Every found part of a kind that is on, whatever found it (the owner, 2026-12-14).
             val segment = Segments.skipAt(episode.segments, position, skips.kinds)
@@ -383,24 +385,40 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * Saves the place of the episode that plays now. Not at its end: [finished] marks it as played. Not while another
-     * item has taken its place in the player and [load] has not run yet.
+     * The episode that plays now and its place, when the place counts. Not at its end: [finished] marks it as played.
+     * Not while another item has taken its place in the player and [load] has not run yet. Not 0, which is no place.
      */
-    private fun savePlace() {
-        val episode = current ?: return
-        if (exo.playbackState == Player.STATE_ENDED || exo.currentMediaItem?.episodeId != episode.id) return
-        save(episode.id, exo.currentPosition)
+    private fun placeNow(): Pair<Long, Long>? {
+        val episode = current ?: return null
+        if (exo.playbackState == Player.STATE_ENDED || exo.currentMediaItem?.episodeId != episode.id) return null
+        return exo.currentPosition.takeIf { it > 0 }?.let { episode.id to it }
     }
 
+    /** Saves the place with the episode: at a pause and when the service ends. */
+    private fun savePlace() = placeNow()?.let { (id, position) -> save(id, position) }
+
     private fun save(episodeId: Long, position: Long) {
-        if (position <= 0) return
-        container.scope.launch { container.db.episodes().setPosition(episodeId, position, System.currentTimeMillis()) }
+        if (position > 0) inOrder { save(episodeId, position) }
+    }
+
+    /** While it plays: keeps the place where no list reads it ([PlaceKeeper.keep]). */
+    private fun keepPlace() = placeNow()?.let { (id, position) -> inOrder { keep(id, position) } }
+
+    /**
+     * In the app's scope: a save when the service ends must still run. It starts here, so that the saves and the kept
+     * places take their turns in the order of the calls ([PlaceKeeper]).
+     */
+    private fun inOrder(change: suspend PlaceKeeper.() -> Unit) {
+        val c = container
+        c.scope.launch(start = CoroutineStart.UNDISPATCHED) { c.places.change() }
     }
 
     /** The episode ended: marks it played, then plays the next one in the queue. */
     private suspend fun finished() {
         val c = container
         val done = current ?: return
+        // Its place while it played is of no use now.
+        c.places.forget(done.id)
         // The next one is read first: the played episode then leaves the queue.
         val nextId = c.queue.nextAfter(done.id)
         c.markPlayed(done.id)
@@ -448,7 +466,7 @@ class PlaybackService : MediaLibraryService() {
             Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
         )
 
-        private const val SAVE_EVERY = 20
+        private const val KEEP_EVERY = 20
 
         private fun nothing() = MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0)
 
@@ -470,6 +488,9 @@ class PlaybackService : MediaLibraryService() {
                 PlaybackEvents.refused.tryEmit(episodeId)
                 return null
             }
+            // The episode that plays has its latest place only as a kept one: without this, Play on it went back to its
+            // last pause.
+            c.places.settle()
             val episode = c.db.episodes().get(episodeId) ?: return null
             val show = c.db.shows().get(episode.showId)
             val file = episode.filePath?.let(::File)?.takeIf { episode.download == DownloadState.DONE && it.exists() }

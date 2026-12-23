@@ -9,7 +9,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -17,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.work.WorkManager
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.backup.AppBackup
@@ -35,7 +35,7 @@ fun BackupRows(container: AppContainer, s: Settings) {
     var asked by remember { mutableStateOf<AppBackup?>(null) }
     // Read again when a backup that the user asked for ends.
     val now by remember { WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(Jobs.BACKUP_NOW) }
-        .collectAsState(initial = emptyList())
+        .collectAsStateWithLifecycle(initialValue = emptyList())
     val last by produceState<Long?>(null, now.map { it.state }) {
         value = BackupFiles.latest(context).takeIf { it.exists() }?.lastModified()
     }
@@ -119,7 +119,7 @@ private fun RestoreQuestion(backup: AppBackup, onNo: () -> Unit, onYes: () -> Un
 /** The restore's progress and its outcome, wherever the user is in the app. */
 @Composable
 fun RestoreProgress(container: AppContainer, message: (String) -> Unit) {
-    val step by container.restoring.collectAsState()
+    val step by container.restoring.collectAsStateWithLifecycle()
     step?.let { Progress("Restoring", it) }
     LaunchedEffect(Unit) { container.restored.collect(message) }
 }

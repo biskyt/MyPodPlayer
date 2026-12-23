@@ -23,6 +23,7 @@ import com.biskyt.mypodplayer.data.FeedRepository
 import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.IN_QUEUE
 import com.biskyt.mypodplayer.data.IN_UP_NEXT
+import com.biskyt.mypodplayer.data.LiveProgress
 import com.biskyt.mypodplayer.data.PodDatabase
 import com.biskyt.mypodplayer.data.QueueRepository
 import com.biskyt.mypodplayer.data.RETRY_FAILED_MS
@@ -32,6 +33,7 @@ import com.biskyt.mypodplayer.data.SettingsRepository
 import com.biskyt.mypodplayer.data.ShowEntity
 import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.player.LastPlayed
+import com.biskyt.mypodplayer.player.PlaceKeeper
 import com.biskyt.mypodplayer.player.PlaybackEvents
 import com.biskyt.mypodplayer.player.Removed
 import com.biskyt.mypodplayer.player.SkipLog
@@ -59,6 +61,10 @@ class AppContainer(
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val settings = SettingsRepository(context)
     val jobs = Jobs(context)
+
+    /** The player's place and the progress of downloads and scans, as they are now. */
+    val live = LiveProgress()
+    val places = PlaceKeeper(db, live)
     val queue = QueueRepository(db) { LastPlayed.get(context) }.also { it.onAdded = { ids -> downloadIntoUpNext(ids) } }
 
     /** Each speech model's files on the phone. The app chooses the model itself ([speechModel]). */

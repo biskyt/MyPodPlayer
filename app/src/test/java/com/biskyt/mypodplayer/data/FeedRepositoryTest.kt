@@ -22,14 +22,33 @@ import org.robolectric.RobolectricTestRunner
 class FeedRepositoryTest {
     private val server = MockWebServer()
     private val feeds = mutableMapOf<String, String>()
+
+    /** The feeds that the host gives with an ETag (the feed's text's hash): it answers 304 to a request with that tag. */
+    private val tagged = mutableSetOf<String>()
+
+    /** The start of each tag. */
+    private var tagStart = ""
+
+    /** Each request's feed, and its If-None-Match header (null: a request for the whole file). */
+    private val asked = mutableListOf<Pair<String, String?>>()
     private val container get() = ApplicationProvider.getApplicationContext<PodApp>().container
     private val now = System.currentTimeMillis()
 
     @Before
     fun setUp() {
         server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest) =
-                feeds[request.path!!.trimStart('/')]?.let { MockResponse().setBody(it) } ?: MockResponse().setResponseCode(404)
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val name = request.path!!.trimStart('/')
+                val feed = feeds[name] ?: return MockResponse().setResponseCode(404)
+                if (name !in tagged) return MockResponse().setBody(feed)
+                val tag = "\"$tagStart${feed.hashCode()}\""
+                asked += name to request.getHeader("If-None-Match")
+                return if (request.getHeader("If-None-Match") == tag) {
+                    MockResponse().setResponseCode(304)
+                } else {
+                    MockResponse().setBody(feed).addHeaderLenient("ETag", tag)
+                }
+            }
         }
         server.start()
     }
@@ -62,6 +81,49 @@ class FeedRepositoryTest {
         val new = container.db.episodes().get(old.id)!!
         assertEquals("https://new.example/a/1.mp3", new.audioUrl)
         assertEquals(old.copy(audioUrl = new.audioUrl, positionMs = 5_000, playedAt = now), new)
+    }
+
+    @Test
+    fun aCheckAsksOnlyForAChangedFeed() = runBlocking {
+        tagged += "a"
+        feeds["a"] = rss("A", 2, now - DAY)
+        val id = container.feeds.subscribe(url("a"))
+        // The first check reads the whole file, and keeps the host's tag.
+        assertEquals(0, container.feeds.refreshAll())
+        val tag = container.db.shows().get(id)!!.etag
+        assertEquals(listOf(null, null), asked.map { it.second })
+
+        // Not changed: no file comes, the check has no error, and its time is saved.
+        container.db.shows().update(container.db.shows().get(id)!!.copy(checkedAt = 0, checkError = "old"))
+        assertEquals(0, container.feeds.refreshAll())
+        assertEquals(tag, asked.last().second)
+        val checked = container.db.shows().get(id)!!
+        assertEquals(null, checked.checkError)
+        assertEquals(true, checked.checkedAt > 0)
+
+        // A new episode: the host sends the new file, and the app keeps the new tag.
+        feeds["a"] = rss("A", 3, now)
+        assertEquals(1, container.feeds.refreshAll())
+        assertEquals(3, container.db.episodes().forShow(id).size)
+        assertEquals(true, container.db.shows().get(id)!!.etag != tag)
+
+        // A week after the last whole read, the check reads the whole file again: a host can say "not changed" wrongly.
+        container.db.shows().update(container.db.shows().get(id)!!.copy(fetchedAt = now - FULL_CHECK_MS - DAY))
+        assertEquals(0, container.feeds.refreshAll())
+        assertEquals(null, asked.last().second)
+    }
+
+    @Test
+    fun aTagThatARequestCannotSendIsNotKept() = runBlocking {
+        // HTTP permits such a tag in a reply, but OkHttp refuses it in a request: the checks would fail from then on.
+        tagged += "a"
+        tagStart = "épisode-"
+        feeds["a"] = rss("A", 2, now - DAY)
+        val id = container.feeds.subscribe(url("a"))
+        repeat(2) { assertEquals(0, container.feeds.refreshAll()) }
+        val show = container.db.shows().get(id)!!
+        assertEquals(null, show.checkError)
+        assertEquals(null, show.etag)
     }
 
     @Test
