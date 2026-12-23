@@ -54,6 +54,29 @@ class LogMelTest {
     }
 }
 
+class RealSpectrumTest {
+    @Test
+    fun thePowersMatchAPlainDft() {
+        val n = 400
+        val values = DoubleArray(n) { sin(it * 0.37) + 0.5 * cos(it * 1.3) + 0.01 * it }
+        val expected = DoubleArray(n / 2 + 1) { k ->
+            var re = 0.0
+            var im = 0.0
+            for (t in 0 until n) {
+                val a = -2 * PI * k * t / n
+                re += values[t] * cos(a)
+                im += values[t] * sin(a)
+            }
+            re * re + im * im
+        }
+        val power = DoubleArray(n / 2 + 1)
+        val spectrum = RealSpectrum(n)
+        // Twice: the spectrum keeps its arrays from one frame to the next.
+        repeat(2) { spectrum.power(values, power) }
+        for (k in expected.indices) assertEquals(expected[k], power[k], 1e-9 * (1 + expected[k]))
+    }
+}
+
 class TimestampRulesTest {
     private fun logits(vararg high: Pair<Int, Float>) =
         FloatArray(Tokens.ENGLISH.vocabulary).also { l -> high.forEach { (i, v) -> l[i] = v } }
@@ -165,6 +188,16 @@ class HalfTest {
             val back = Half.toFloat(Half.fromFloat(f))
             assertEquals(f, back, kotlin.math.abs(f) / 1000 + 1e-7f)
         }
+    }
+
+    @Test
+    fun manyHalvesAtOnceAreTheSameAsOneByOne() {
+        val halves = ShortArray(1 shl 16) { it.toShort() }
+        val floats = FloatArray(halves.size)
+        Half.toFloats(halves, floats)
+        // The bits, so that infinity and NaN count too.
+        for (i in halves.indices) assertEquals(Half.toFloat(halves[i]).toRawBits(), floats[i].toRawBits())
+        assertEquals(-100f, floats[0xD640])
     }
 
     @Test

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.5
+- Up next, Podcasts and a podcast's page stay quick with thousands of episodes, also while an episode plays, downloads or scans.
+- The app opens with less work.
+- A check for new episodes uses less memory.
+- Transcripts on the phone take less time.
+
 ## 1.1.4
 - Delete on the episode that plays now stops it and plays the next one in Up next.
 - Every episode in Up next has one Delete, also a failed download, which then stays out.

@@ -168,7 +168,7 @@ class FeedRepository(
                 checkError = null,
             ),
         )
-        val known = db.episodes().forShow(show.id).associateBy { it.guid }
+        val known = db.episodes().known(show.id).associateBy { it.guid }
         val newestKnown = known.values.maxOfOrNull { it.publishedAt } ?: 0L
         updateChanged(feed.episodes, known)
         insert(show.id, feed.episodes.filter { it.guid !in known })
@@ -181,7 +181,7 @@ class FeedRepository(
     }
 
     /** A feed can change an episode's address or length after it is out. A downloaded file stays as it is. */
-    private suspend fun updateChanged(episodes: List<FeedEpisode>, known: Map<String, EpisodeEntity>) {
+    private suspend fun updateChanged(episodes: List<FeedEpisode>, known: Map<String, KnownEpisode>) {
         for (e in episodes) {
             val old = known[e.guid] ?: continue
             val transcript = e.transcripts.firstOrNull()

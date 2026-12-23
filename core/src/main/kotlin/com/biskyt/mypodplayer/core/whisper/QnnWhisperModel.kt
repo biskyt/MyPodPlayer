@@ -89,6 +89,7 @@ class QnnWhisperModel(
 
         /** The scores of each step, in one array: [Whisper] reads them before it asks for the next step. */
         private val scores = FloatArray(tokens.vocabulary)
+        private val halves = ShortArray(tokens.vocabulary)
 
         override fun next(token: Int): FloatArray {
             check(step < SELF_LENGTH) { "Qualcomm's decoder takes at most $SELF_LENGTH steps" }
@@ -115,8 +116,8 @@ class QnnWhisperModel(
                 self?.close()
                 self = out
                 step++
-                val logits = out.tensor("logits").shortBuffer
-                for (i in scores.indices) scores[i] = Half.toFloat(logits.get(i))
+                out.tensor("logits").shortBuffer.get(halves)
+                Half.toFloats(halves, scores)
                 return scores
             } finally {
                 ids.close()
