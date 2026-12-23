@@ -10,8 +10,8 @@ android {
         applicationId = "com.biskyt.mypodplayer.lab"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
     signingConfigs {
         getByName("debug") {
@@ -21,6 +21,8 @@ android {
             keyPassword = "android"
         }
     }
+    // The advert classifier's weights, as the app has them.
+    sourceSets["main"].assets.srcDir("../../../app/src/main/assets")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

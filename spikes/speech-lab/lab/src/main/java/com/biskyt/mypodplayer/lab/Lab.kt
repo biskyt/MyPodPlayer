@@ -19,10 +19,8 @@ import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 
 /**
- * The lab: one run of the tests whose results are still needed (2026-12-13), then one report, saved to the
- * Download folder:
- * 1. The second-download test: which way of making a second copy of an episode gives other adverts.
- * 2. Advert test 2: the raw data of 10 new episodes, with Qualcomm's Whisper-Tiny on the NPU.
+ * The lab: one run of the scan test ([ScanTest], 2026-12-23), then one report, saved to the Download folder. It shows
+ * where a scan's time and battery go on the phone, step by step.
  */
 class Lab(private val context: Context, private val log: (String) -> Unit) {
     private val report = StringBuilder()
@@ -40,10 +38,10 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
     }
 
     /**
-     * Runs the tests in two phases, and gives the name of the report in the Download folder:
-     * 1. Every download: the models, then each episode with its second copies (the second-download test). The
-     *    episodes stay on the phone. Then [downloadsDone]: the rest needs no network.
-     * 2. The speech tests on the kept episodes (advert test 2).
+     * Runs the test in two phases, and gives the name of the report in the Download folder:
+     * 1. Every download: the models, then each episode with one second copy (the reference adverts). Then
+     *    [downloadsDone]: the rest needs no network.
+     * 2. The scan test on the kept episodes.
      * Each finished step goes in the record ([LabState]). A run that Android stopped goes on after its last finished step.
      */
     fun run(downloadsDone: () -> Unit): String {
@@ -57,67 +55,69 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
         } else {
             removeOldFiles()
             val started = LocalDateTime.now()
-            val (saved, address) = open("speech-lab-${started.format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss"))}.txt")
+            val (saved, address) = open("scan-test-${started.format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss"))}.txt")
             state.report = saved to address
-            line("Speech lab, $started")
+            line("Scan test, $started")
             line("The report: $saved, written as the run goes.")
-            line("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
+            line("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}" + if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) ", chip ${Build.SOC_MODEL}" else "")
+            line(if (measure.charging()) "The phone is ON THE CHARGER: the battery numbers mean nothing in this run." else "The phone is not on the charger: the battery numbers count.")
             saved
         }
         LabService.report = name
         state.dir.mkdirs()
-        val downloadSummary = mutableListOf<String>()
-        val advertSummary = mutableListOf<String>()
-        val adverts = AdvertTest(context, downloads, measure, ::line, advertSummary) { prepareNpu() }
-        val copies = DownloadTest(context, http, adverts, ::line, downloadSummary)
+        val summary = mutableListOf<String>()
+        val test = ScanTest(context, measure, ::line, summary) { prepareNpu() }
 
         if (!state.done("models")) {
             step("Models") {
                 if (!downloads.ready(Model.QUALCOMM_TINY)) downloads.fetch(Model.QUALCOMM_TINY)
-                yamnetModel()
+                models()
                 state.finished("models")
             }
         }
-        AdvertTest.SHOWS.forEachIndexed { i, show ->
+        ScanTest.SHOWS.forEachIndexed { i, show ->
             if (state.done("download $i")) return@forEachIndexed
             // A download that fails (Wi-Fi gone, a host's error) tries again twice, 30 s apart, before the run goes on.
             for (attempt in 1..DOWNLOAD_TRIES) {
-                downloadSummary.clear()
-                val ok = step("Download ${i + 1} of ${AdvertTest.SHOWS.size}: ${show.name}, try $attempt") {
-                    val episode = adverts.episode(show) ?: error("No episode")
-                    val truth = copies.one(show, episode.first, episode.second, File(state.dir, "$i.mp3"))
+                val ok = step("Download ${i + 1} of ${ScanTest.SHOWS.size}: ${show.name}, try $attempt") {
+                    val episode = test.episode(show) { url, file -> downloads.download(url, file) } ?: error("No episode")
+                    line("${episode.title}: ${episode.url}")
+                    val a = File(state.dir, "$i.mp3")
+                    val b = File(context.cacheDir, "copy-b.mp3")
+                    // The first copy as the app's download on "Ask" (the library's own agent), the second as the app's
+                    // compare: another agent, on a new connection.
+                    downloads.download(episode.url, a, agent = ASK_AGENT)
+                    downloads.download(episode.url, b, agent = APP_AGENT, newConnection = true)
+                    val (truth, cost) = measure.run { test.reference(a, b) }
+                    line("Step compare (the frames of two copies, ${a.length() shr 20} MB and ${b.length() shr 20} MB): $cost")
+                    b.delete()
                     File(state.dir, "$i.txt").writeText(
-                        episode.first + "\n" + (truth?.joinToString("\n") { "${it.startMs} ${it.endMs}" } ?: "none"),
+                        listOf(episode.title.replace('\n', ' '), episode.description.replace('\n', ' ')).joinToString("\n") + "\n" +
+                            truth.joinToString("\n") { "${it.startMs} ${it.endMs}" },
                     )
                 }
                 if (ok) break
                 if (attempt < DOWNLOAD_TRIES) Thread.sleep(RETRY_MS)
             }
-            downloadSummary.forEach { state.summary("copies", it) }
-            downloadSummary.clear()
             state.finished("download $i")
         }
         line("")
-        line("######## ALL DOWNLOADS ARE DONE. It is safe to turn off Wi-Fi: the speech tests need no network.")
+        line("######## ALL DOWNLOADS ARE DONE. It is safe to turn off Wi-Fi: the scan test needs no network.")
         downloadsDone()
 
-        step("Advert test 2") {
-            line("Raw data for each episode: Reference (ms), Marks (YAMNet, 1 s each), Loud (dB, 1 s each), T lines (Whisper-Tiny: start ms, end ms, text).")
-            val left = AdvertTest.SHOWS.indices.filterNot { state.done("speech $it") }.mapNotNull { i -> saved(state, i) }
-            adverts.run(downloads.dir(Model.QUALCOMM_TINY), yamnetModel(), left) { e ->
-                val i = AdvertTest.SHOWS.indexOf(e.show)
-                advertSummary.forEach { state.summary("speech", it) }
-                advertSummary.clear()
-                state.finished("speech $i")
+        step("Scan test") {
+            val left = ScanTest.SHOWS.indices.filterNot { state.done("scan $it") }.mapNotNull { i -> saved(state, i) }
+            test.run(models(), left) { e ->
+                val i = ScanTest.SHOWS.indexOf(e.show)
+                summary.forEach { state.summary("scan", it) }
+                summary.clear()
+                state.finished("scan $i")
                 e.file.delete()
             }
         }
         line("")
-        line("== Summary: second-download test")
-        state.summaries("copies").forEach(::line)
-        line("")
-        line("== Summary: advert test 2")
-        state.summaries("speech").forEach(::line)
+        line("== Summary")
+        state.summaries("scan").forEach(::line)
         line("")
         line("The run ended.")
         runCatching { out?.close() }
@@ -127,13 +127,13 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
     }
 
     /** A downloaded episode from the record, or null when its download failed. */
-    private fun saved(state: LabState, i: Int): AdvertTest.Saved? {
+    private fun saved(state: LabState, i: Int): ScanTest.Saved? {
         val file = File(state.dir, "$i.mp3").takeIf { it.exists() } ?: return null
         val lines = File(state.dir, "$i.txt").takeIf { it.exists() }?.readLines() ?: return null
-        val truth = lines.drop(1).takeUnless { it == listOf("none") }?.map { l ->
+        val truth = lines.drop(2).filter { it.isNotBlank() }.map { l ->
             l.split(' ').let { Segment(it[0].toLong(), it[1].toLong(), SegmentKind.AD, SegmentSource.COMPARE) }
         }
-        return AdvertTest.Saved(AdvertTest.SHOWS[i], lines.first(), file, truth)
+        return ScanTest.Saved(ScanTest.SHOWS[i], lines[0], lines.getOrElse(1) { "" }, file, truth)
     }
 
     /** Runs one step, and says whether it worked. A step that fails is noted in the report. */
@@ -171,11 +171,11 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
         out = if (address.startsWith("content:")) context.contentResolver.openOutputStream(Uri.parse(address), "wa") else FileOutputStream(address, true)
     }
 
-    /** Deletes what the earlier tests left: the other models, the test clip, old reports and copies of episodes. */
+    /** Deletes what the earlier tests left: the other models, old records and copies of episodes. */
     private fun removeOldFiles() {
-        val keep = setOf(downloads.dir(Model.QUALCOMM_TINY).name, "yamnet.tflite")
+        val keep = setOf(downloads.dir(Model.QUALCOMM_TINY).name, YAMNET_FILE, MINILM_FILE, VOCAB_FILE)
         val old = File(context.filesDir, "models").listFiles().orEmpty().filter { it.name !in keep } +
-            context.filesDir.listFiles().orEmpty().filter { it.name !in setOf("models", "lab-state.txt", "lab-episodes") } +
+            context.filesDir.listFiles().orEmpty().filter { it.name !in setOf("models", "scan-state.txt", "scan-episodes") } +
             context.cacheDir.listFiles().orEmpty()
         if (old.isEmpty()) return
         val bytes = old.sumOf { f -> f.walkBottomUp().filter { it.isFile }.sumOf { it.length() } }
@@ -183,8 +183,21 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
         line("Deleted the files of earlier tests: ${bytes shr 20} MB")
     }
 
-    private fun yamnetModel() = File(context.filesDir, "models/yamnet.tflite").also {
-        if (it.length() < YAMNET_BYTES) downloads.download(YAMNET, it.apply { parentFile?.mkdirs() })
+    /** The scan's models, as the app has them: Qualcomm's Whisper-Tiny, YAMNet, and MiniLM with its word list. */
+    private fun models(): ScanTest.Models {
+        fun file(name: String, url: String, bytes: Long) = File(context.filesDir, "models/$name").also {
+            if (it.length() != bytes) {
+                line("Downloading $name (${bytes shr 20} MB)")
+                downloads.download(url, it.apply { parentFile?.mkdirs() })
+            }
+            check(it.length() == bytes) { "$name is not whole" }
+        }
+        return ScanTest.Models(
+            downloads.dir(Model.QUALCOMM_TINY),
+            file(YAMNET_FILE, YAMNET, YAMNET_BYTES),
+            file(MINILM_FILE, "$HF_MINILM/onnx/model_quantized.onnx", MINILM_BYTES),
+            file(VOCAB_FILE, "$HF_MINILM/vocab.txt", VOCAB_BYTES),
+        )
     }
 
     /** QNN's NPU driver finds its "skel" library only in ADSP_LIBRARY_PATH: set it before each QNN session. */
@@ -197,7 +210,15 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
         const val FOLDER = "Speech lab"
         const val DOWNLOAD_TRIES = 3
         const val RETRY_MS = 30_000L
+        const val ASK_AGENT = "okhttp/4.12.0"
+        const val APP_AGENT = "MyPodPlayer/lab (+https://biskyt.github.io/mypodplayer/privacy.html)"
+        const val YAMNET_FILE = "yamnet.tflite"
+        const val MINILM_FILE = "minilm.onnx"
+        const val VOCAB_FILE = "minilm-vocab.txt"
         const val YAMNET = "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite"
         const val YAMNET_BYTES = 4_126_810L
+        const val HF_MINILM = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/751bff37182d3f1213fa05d7196b954e230abad9"
+        const val MINILM_BYTES = 22_972_370L
+        const val VOCAB_BYTES = 231_508L
     }
 }
