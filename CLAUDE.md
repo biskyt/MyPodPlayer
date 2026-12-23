@@ -164,6 +164,19 @@ See also:
   - A restore runs in the app's scope (`AppContainer.startRestore`), so a turn of the screen or an open of the Fold does not stop it; no backup runs while it does (`restoring`). It takes only the settings that this build has, and values that read (`Keys.names`: add each new key there), then reschedules the daily check and the backup. It keeps the episode that plays. A backup from a newer version is refused. The offer on a new install comes once for each backup (`restore-offered.txt`, outside `backup/`).
 - **Store listing assets** (the owner, 2026-12-14, 1.0.8): `StoreAssetsTest` draws the Play icon, the feature graphic and the phone, 7-inch tablet, 10-inch tablet and open Fold screenshots into `store/` (see `store/README.md`), only with `-PstoreAssets`. Its podcasts and covers are made up. Make them again after a change to the look. Play asks for no Android Auto screenshots.
 
+## Efficiency (the owner, 2026-12-23, 1.1.5: "refactoring for efficiency gains")
+- **Each write to a table makes every open list read again** (Room's flows are for a whole table). The player saves its place each 5 s, and a download or a scan saves its progress each second. So a read that a screen observes must use an index, and must not read every episode's row.
+- **Indexes** (database version 11, `EpisodeEntity`): `(showId, publishedAt)` gives a podcast's page in its order with no sort, `(download, showId)` is for the downloads (the posters' counts, the stored bytes, what to scan: before, each of these reads went through every episode's row) and `analysis` for the scans. The SQL of these reads is in `Reads` (`Db.kt`), and `IndexTest` reads SQLite's plan for each one (`EXPLAIN QUERY PLAN`): add a read there when a screen observes a new one.
+- **Read only the columns that the work needs.** An episode's row has its description (some kB) and its found parts (JSON). A check of a feed reads `KnownEpisode` (`EpisodeDao.known`), and the queue and the downloads read `EpisodeBrief` (`briefs`, `briefsOf`). `forShow` and `getAll` give whole rows: not for a whole show in work that runs often.
+- **When the app opens**, `queueAllDownloads` reads only the shows that have an unplayed download outside Up next (`showsToQueue`): most times none.
+- **Whisper's features** (`LogMel`, `RealSpectrum`): the 400 real values of a frame go as 200 pairs through a transform of half the size. On a desktop JVM, a 30 s window took 109 ms before and 46 ms after. The NPU model's scores (51,865 halves at each decoder step) become floats by a table (`Half.toFloats`): 144 µs before, 14 µs after.
+- **Not done, as each needs a measurement on the phone or the lab's data** (the scan log has each step's time):
+  - The place and the progress of downloads and scans are saved in the episode table, so each save makes the lists read again. To keep them in memory between the changes of state removes the cause, but it is a larger change.
+  - A light scan decodes the whole file for YAMNet's music map, and then the transcript's parts again. A full scan decodes the file twice.
+  - The advert classifier runs MiniLM once for each phrase, one at a time (no batches).
+  - A check asks each feed for the whole file. A conditional request (`ETag`, `If-Modified-Since`) can save the download and the parse when a feed did not change. A host that answers "not changed" wrongly then hides new episodes.
+  - A change to the classifier's features, the music map or the light scan's areas changes what the scans find: train and test again in the lab first.
+
 ## Gotchas
 - **No user data in the repository.** The owner's backups and OPML are private. Tests use made-up data.
 - **Robolectric tests** use `TestApp` (in-memory database, WorkManager's test version), set in `app/src/test/resources/robolectric.properties`.

@@ -74,6 +74,14 @@ class MigrationTest {
             assertEquals(listOf(1234L, null, null), (1L..3L).map { room.episodes().get(it)!!.scannedBytes })
             // Version 10: no show is Hybrid yet, so none has a start for its new releases.
             assertEquals(listOf(null, null, null), (1L..3L).map { room.shows().get(it)!!.newSince })
+            // Version 11: the indexes of the reads that the lists repeat.
+            val indexes = room.openHelper.readableDatabase.query("SELECT name FROM sqlite_master WHERE type = 'index'").use { c ->
+                generateSequence { if (c.moveToNext()) c.getString(0) else null }.toSet()
+            }
+            assertEquals(
+                emptySet<String>(),
+                setOf("index_episode_showId_publishedAt", "index_episode_download_showId", "index_episode_analysis") - indexes,
+            )
             // The queue keeps its order, in turn order.
             assertEquals(
                 listOf(3L to 0L, 2L to Priorities.STEP, 1L to 2 * Priorities.STEP),

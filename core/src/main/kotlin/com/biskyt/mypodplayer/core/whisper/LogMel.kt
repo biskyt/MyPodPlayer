@@ -35,24 +35,25 @@ object LogMel {
     /** Each filter's bins that are not 0 (a few of the 201): the sum reads only these. */
     private val firstBin = IntArray(BANDS) { m -> filters[m].indexOfFirst { it != 0.0 }.coerceAtLeast(0) }
     private val endBin = IntArray(BANDS) { m -> filters[m].indexOfLast { it != 0.0 } + 1 }
-    private val fft = MixedFft(N_FFT)
 
     /** The features of [pcm] (at most [SAMPLES] values from -1 to 1; a shorter piece is padded with silence), [BANDS] rows of [FRAMES]. */
     fun of(pcm: FloatArray): FloatArray {
         val audio = FloatArray(SAMPLES).also { pcm.copyInto(it, 0, 0, min(pcm.size, SAMPLES)) }
         val out = FloatArray(BANDS * FRAMES)
-        val re = DoubleArray(N_FFT)
-        val im = DoubleArray(N_FFT)
+        // Its own arrays for each call, so that two calls at once do not share them.
+        val spectrum = RealSpectrum(N_FFT)
+        val windowed = DoubleArray(N_FFT)
         val power = DoubleArray(BINS)
         var peak = Double.NEGATIVE_INFINITY
         for (frame in 0 until FRAMES) {
             val start = frame * HOP - N_FFT / 2
-            for (k in 0 until N_FFT) {
-                re[k] = reflect(audio, start + k) * window[k]
-                im[k] = 0.0
+            if (start >= 0 && start + N_FFT <= SAMPLES) {
+                for (k in 0 until N_FFT) windowed[k] = audio[start + k] * window[k]
+            } else {
+                // Only the first and last frames reach past the audio's ends.
+                for (k in 0 until N_FFT) windowed[k] = reflect(audio, start + k) * window[k]
             }
-            fft.transform(re, im)
-            for (b in 0 until BINS) power[b] = re[b] * re[b] + im[b] * im[b]
+            spectrum.power(windowed, power)
             for (m in 0 until BANDS) {
                 val f = filters[m]
                 var sum = 0.0
@@ -95,6 +96,44 @@ object LogMel {
     private fun melToHz(mel: Double) = if (mel >= MIN_LOG_MEL) MIN_LOG_HZ * exp(logStep * (mel - MIN_LOG_MEL)) else mel * F_SP
 }
 
+/**
+ * The power of each frequency of real values, from 0 to half the rate: [size] values give [size] / 2 + 1 powers.
+ * The values go in pairs through a transform of half the size (the even ones as the real parts, the odd ones as the
+ * imaginary parts), which is less than half the work of a transform of all of them. [size] must be even.
+ */
+class RealSpectrum(private val size: Int) {
+    private val half = size / 2
+    private val fft = MixedFft(half)
+    private val re = DoubleArray(half)
+    private val im = DoubleArray(half)
+    private val cosT = DoubleArray(half + 1) { cos(-2 * PI * it / size) }
+    private val sinT = DoubleArray(half + 1) { sin(-2 * PI * it / size) }
+
+    init {
+        require(size % 2 == 0) { "The size must be even: $size" }
+    }
+
+    fun power(values: DoubleArray, out: DoubleArray) {
+        for (i in 0 until half) {
+            re[i] = values[2 * i]
+            im[i] = values[2 * i + 1]
+        }
+        fft.transform(re, im)
+        for (k in 0..half) {
+            val a = if (k == half) 0 else k
+            val b = if (k == 0) 0 else half - k
+            // The transforms of the even values (e) and of the odd ones (o), from the joined transform.
+            val er = (re[a] + re[b]) / 2
+            val ei = (im[a] - im[b]) / 2
+            val or = (im[a] + im[b]) / 2
+            val oi = (re[b] - re[a]) / 2
+            val xr = er + cosT[k] * or - sinT[k] * oi
+            val xi = ei + cosT[k] * oi + sinT[k] * or
+            out[k] = xr * xr + xi * xi
+        }
+    }
+}
+
 /** A fast Fourier transform for any size whose factors are small primes (Whisper's 400 is 2^4 * 5^2). */
 class MixedFft(private val n: Int) {
     private val cosT = DoubleArray(n) { cos(-2 * PI * it / n) }
@@ -121,19 +160,25 @@ class MixedFft(private val n: Int) {
         // Join them: out[k + q*m] = sum over r of w^(r*(k+q*m)) * sub_r[k].
         val twiddleStep = n / size
         for (k in 0 until m) {
+            val first = offset + k * p * stride
             for (q in 0 until p) {
-                var sr = 0.0
-                var si = 0.0
-                for (r in 0 until p) {
-                    val idx = offset + (r + k * p) * stride
-                    val t = (r * (k + q * m) % size) * twiddleStep
-                    val c = cosT[t]
-                    val s = sinT[t]
+                val turn = k + q * m
+                // The first sub-transform's value has no turn (w^0 is 1).
+                var sr = re[first]
+                var si = im[first]
+                // r * turn, kept below size by a subtraction: it grows by turn (less than size) at each r.
+                var t = 0
+                for (r in 1 until p) {
+                    t += turn
+                    if (t >= size) t -= size
+                    val idx = first + r * stride
+                    val c = cosT[t * twiddleStep]
+                    val s = sinT[t * twiddleStep]
                     sr += re[idx] * c - im[idx] * s
                     si += re[idx] * s + im[idx] * c
                 }
-                wRe[k + q * m] = sr
-                wIm[k + q * m] = si
+                wRe[turn] = sr
+                wIm[turn] = si
             }
         }
         for (i in 0 until size) {

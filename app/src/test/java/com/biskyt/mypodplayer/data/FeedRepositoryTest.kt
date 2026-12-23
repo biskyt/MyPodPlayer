@@ -51,6 +51,20 @@ class FeedRepositoryTest {
     }
 
     @Test
+    fun aCheckTakesAnEpisodesNewAddressAndKeepsItsState() = runBlocking {
+        feeds["a"] = rss("A", 2, now - DAY)
+        val id = container.feeds.subscribe(url("a"))
+        val old = container.db.episodes().forShow(id).single { it.title == "A 1" }
+        container.db.episodes().setPosition(old.id, 5_000, now)
+        // The host moves its files: the same episodes (the same guids), at new addresses.
+        feeds["a"] = rss("A", 2, now - DAY, audioBase = "https://new.example/a")
+        assertEquals(0, container.feeds.refreshAll())
+        val new = container.db.episodes().get(old.id)!!
+        assertEquals("https://new.example/a/1.mp3", new.audioUrl)
+        assertEquals(old.copy(audioUrl = new.audioUrl, positionMs = 5_000, playedAt = now), new)
+    }
+
+    @Test
     fun newEpisodesGoInTurns() = runBlocking {
         // One episode to keep, so that only the first and the new episodes go in (each one downloads).
         container.settings.update { it.copy(showDefaults = it.showDefaults.copy(keepDownloads = 1)) }

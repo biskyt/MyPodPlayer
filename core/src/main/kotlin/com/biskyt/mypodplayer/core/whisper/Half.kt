@@ -25,6 +25,14 @@ object Half {
         return (sign or half).toShort()
     }
 
+    /** Every half as a float. The decoder gives 51,865 halves at each step: a look-up is quicker than the sums. */
+    private val floats = FloatArray(1 shl 16) { toFloat(it.toShort()) }
+
+    /** [halves] as floats, into [out]. */
+    fun toFloats(halves: ShortArray, out: FloatArray) {
+        for (i in halves.indices) out[i] = floats[halves[i].toInt() and 0xffff]
+    }
+
     fun toFloat(h: Short): Float {
         val bits = h.toInt() and 0xffff
         val sign = (bits and 0x8000) shl 16

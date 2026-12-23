@@ -81,7 +81,18 @@ enum class AnalysisState { NONE, WAITING, RUNNING, DONE, FAILED }
 
 @Entity(
     tableName = "episode",
-    indices = [Index(value = ["showId", "guid"], unique = true), Index("publishedAt")],
+    indices = [
+        Index(value = ["showId", "guid"], unique = true),
+        Index("publishedAt"),
+        // Database version 11. The lists read again after each saved place and each progress report.
+        // A show's page comes in its order, with no sort of the show's episodes.
+        Index("showId", "publishedAt"),
+        // The downloads (a few of thousands of episodes): each poster's count, the stored bytes, what to scan. Without
+        // it, each of these reads went through every episode's row, with its description.
+        Index("download", "showId"),
+        // The scans that wait or run.
+        Index("analysis"),
+    ],
     foreignKeys = [
         ForeignKey(
             entity = ShowEntity::class,
@@ -165,6 +176,37 @@ data class EpisodeState(
     val scannedBytes: Long?,
 )
 
+/**
+ * The reads that the lists repeat, and the reads when the app opens: `IndexTest` checks that each one uses an index.
+ */
+internal object Reads {
+    private const val HAS_DOWNLOAD = "download IN ('QUEUED', 'RUNNING', 'DONE')"
+
+    const val DOWNLOADED_COUNTS = "SELECT showId, COUNT(*) AS n FROM episode WHERE download = 'DONE' GROUP BY showId"
+    const val STORED_BYTES = "SELECT COALESCE(SUM(downloadedBytes), 0) FROM episode WHERE download = 'DONE'"
+    const val DOWNLOADS_NOT_QUEUED = "SELECT id FROM episode WHERE $HAS_DOWNLOAD AND id NOT IN (SELECT episodeId FROM queue)"
+    const val SHOWS_TO_QUEUE =
+        "SELECT DISTINCT showId FROM episode WHERE $HAS_DOWNLOAD AND played = 0 AND id NOT IN (SELECT episodeId FROM queue)"
+    const val WITH_FILES = "SELECT id FROM episode WHERE download IN ('QUEUED', 'RUNNING', 'DONE', 'FAILED')"
+    const val UNSCANNED = "SELECT id FROM episode WHERE download = 'DONE' AND analysis NOT IN ('DONE', 'RUNNING')"
+    const val SCANNING = "SELECT id FROM episode WHERE analysis = 'RUNNING'"
+    const val NEXT_SCAN = "SELECT e.id FROM episode e LEFT JOIN queue q ON q.episodeId = e.id " +
+        "WHERE e.analysis = 'WAITING' AND e.download = 'DONE' ORDER BY q.position IS NULL, q.position, e.id LIMIT 1"
+    const val UNFINISHED = "SELECT * FROM episode WHERE analysis IN ('RUNNING', 'WAITING') OR download IN ('RUNNING', 'QUEUED')"
+
+    /** An episode with its show's title and art ([EpisodeRow]). */
+    const val ROW = """
+        SELECT e.id, e.showId, e.title, s.title AS showTitle, e.imageUrl, s.imageUrl AS showImageUrl, e.publishedAt,
+        e.durationMs, e.positionMs, e.played, e.download, e.downloadedBytes, e.sizeBytes, e.downloadError, e.analysis,
+        e.analysisNote, e.analysisProgress, e.segments
+        FROM episode e JOIN show s ON s.id = e.showId
+    """
+    const val SHOW_ROWS = "$ROW WHERE e.showId = :showId ORDER BY e.publishedAt DESC"
+}
+
+/** The columns of an [EpisodeBrief], of the episode table as `e`. */
+private const val BRIEF = "SELECT e.id, e.showId, e.publishedAt, e.played, e.download, e.failedAt FROM episode e"
+
 private const val READINESS =
     "SELECT q.episodeId AS id, e.download = 'DONE' AS ready FROM queue q JOIN episode e ON e.id = q.episodeId ORDER BY q.position"
 
@@ -182,6 +224,19 @@ data class EpisodeBrief(
 ) {
     fun forCatchUp() = CatchUpEpisode(id, publishedAt, played)
 }
+
+/** What a check of a feed compares with the feed's episodes: no descriptions and no found parts. */
+data class KnownEpisode(
+    val id: Long,
+    val guid: String,
+    val title: String,
+    val audioUrl: String,
+    val publishedAt: Long,
+    val durationMs: Long?,
+    val chaptersUrl: String?,
+    val transcriptUrl: String?,
+    val transcriptType: String?,
+)
 
 /** The most values in one SQL statement: below SQLite's limit of 999 before Android 11. */
 const val SQL_CHUNK = 900
@@ -223,20 +278,16 @@ class Converters {
 
     @TypeConverter fun segmentsToText(value: List<Segment>): String = json.encodeToString(value)
 
-    @TypeConverter fun textToSegments(value: String): List<Segment> = runCatching { json.decodeFromString<List<Segment>>(value) }
-        .getOrDefault(emptyList())
+    @TypeConverter fun textToSegments(value: String): List<Segment> = list(value)
 
     @TypeConverter fun clipsToText(value: List<Repeated.Clip>): String = json.encodeToString(value)
 
-    @TypeConverter fun textToClips(value: String): List<Repeated.Clip> = runCatching { json.decodeFromString<List<Repeated.Clip>>(value) }
-        .getOrDefault(emptyList())
-}
+    @TypeConverter fun textToClips(value: String): List<Repeated.Clip> = list(value)
 
-private const val ROW = """
-    SELECT e.id, e.showId, e.title, s.title AS showTitle, e.imageUrl, s.imageUrl AS showImageUrl, e.publishedAt,
-    e.durationMs, e.positionMs, e.played, e.download, e.downloadedBytes, e.sizeBytes, e.downloadError, e.analysis, e.analysisNote, e.analysisProgress, e.segments
-    FROM episode e JOIN show s ON s.id = e.showId
-"""
+    /** An empty list has no JSON to read: a list reads thousands of episodes, and most have no found parts. */
+    private inline fun <reified T> list(value: String): List<T> =
+        if (value == "[]") emptyList() else runCatching { json.decodeFromString<List<T>>(value) }.getOrDefault(emptyList())
+}
 
 @Dao
 interface ShowDao {
@@ -301,14 +352,25 @@ interface EpisodeDao {
     suspend fun forShow(showId: Long): List<EpisodeEntity>
 
     /** Only what the queue and the downloads need of each episode: no descriptions and no found parts. */
-    @Query("SELECT id, showId, publishedAt, played, download, failedAt FROM episode WHERE showId IN (:showIds)")
+    @Query("$BRIEF WHERE e.showId IN (:showIds)")
     suspend fun briefs(showIds: List<Long>): List<EpisodeBrief>
 
-    @Query("SELECT COUNT(*) FROM episode WHERE showId = :showId AND download = 'DONE'")
-    suspend fun downloadedCount(showId: Long): Int
+    @Query("$BRIEF WHERE e.id IN (:ids)")
+    suspend fun briefsOf(ids: List<Long>): List<EpisodeBrief>
+
+    /** A show's episodes as a check of its feed needs them ([KnownEpisode]). */
+    @Query(
+        "SELECT id, guid, title, audioUrl, publishedAt, durationMs, chaptersUrl, transcriptUrl, transcriptType " +
+            "FROM episode WHERE showId = :showId",
+    )
+    suspend fun known(showId: Long): List<KnownEpisode>
+
+    /** Saves what a feed changed of an episode: only [KnownEpisode]'s columns are written. */
+    @Update(entity = EpisodeEntity::class)
+    suspend fun update(episode: KnownEpisode)
 
     /** How many episodes of each show are downloaded, for the poster on Podcasts. Shows with none are left out. */
-    @Query("SELECT showId, COUNT(*) AS n FROM episode WHERE download = 'DONE' GROUP BY showId")
+    @Query(Reads.DOWNLOADED_COUNTS)
     fun observeDownloadedCounts(): Flow<
         Map<
             @MapColumn(columnName = "showId")
@@ -318,13 +380,13 @@ interface EpisodeDao {
             >
         >
 
-    @Query("$ROW WHERE e.showId = :showId ORDER BY e.publishedAt DESC")
+    @Query(Reads.SHOW_ROWS)
     fun observeRows(showId: Long): Flow<List<EpisodeRow>>
 
-    @Query("$ROW JOIN queue q ON q.episodeId = e.id ORDER BY q.position")
+    @Query("${Reads.ROW} JOIN queue q ON q.episodeId = e.id ORDER BY q.position")
     fun observeQueue(): Flow<List<EpisodeRow>>
 
-    @Query("$ROW WHERE e.id = :id")
+    @Query("${Reads.ROW} WHERE e.id = :id")
     fun observeRow(id: Long): Flow<EpisodeRow?>
 
     @Query("SELECT * FROM episode WHERE download = 'DONE' AND showId = :showId ORDER BY publishedAt DESC")
@@ -336,14 +398,8 @@ interface EpisodeDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(episodes: List<EpisodeEntity>): List<Long>
 
-    @Update
-    suspend fun update(episode: EpisodeEntity)
-
     @Query("UPDATE episode SET positionMs = :positionMs, playedAt = :at WHERE id = :id")
     suspend fun setPosition(id: Long, positionMs: Long, at: Long)
-
-    @Query("UPDATE episode SET played = :played, positionMs = 0, playedAt = :at WHERE id = :id")
-    suspend fun setPlayed(id: Long, played: Boolean, at: Long)
 
     @Query("UPDATE episode SET played = :played, positionMs = 0, playedAt = :at WHERE id IN (:ids)")
     suspend fun setPlayedAll(ids: List<Long>, played: Boolean, at: Long)
@@ -401,14 +457,18 @@ interface EpisodeDao {
     )
     suspend fun withState(): List<EpisodeState>
 
-    @Query("SELECT id FROM episode WHERE download IN ('QUEUED', 'RUNNING', 'DONE') AND id NOT IN (SELECT episodeId FROM queue)")
+    @Query(Reads.DOWNLOADS_NOT_QUEUED)
     suspend fun downloadsNotQueued(): List<Long>
 
+    /** The shows with an unplayed download that is not in Up next: a repair when the app opens, most times none. */
+    @Query(Reads.SHOWS_TO_QUEUE)
+    suspend fun showsToQueue(): List<Long>
+
     /** The episodes that can have files: downloaded, downloading, waiting to, or failed (a part to go on from). */
-    @Query("SELECT id FROM episode WHERE download IN ('QUEUED', 'RUNNING', 'DONE', 'FAILED')")
+    @Query(Reads.WITH_FILES)
     suspend fun idsWithFiles(): List<Long>
 
-    @Query("SELECT id FROM episode WHERE analysis = 'RUNNING'")
+    @Query(Reads.SCANNING)
     suspend fun scanning(): List<Long>
 
     @Update
@@ -420,19 +480,15 @@ interface EpisodeDao {
     @Query("UPDATE episode SET analysisNote = :step, analysisProgress = :progress WHERE id = :id")
     suspend fun setAnalysisProgress(id: Long, step: String, progress: Float)
 
-    /** Downloads with no finished scan: never scanned, waiting, failed, or stopped part-way. */
     /** Downloads with no finished scan, and none that runs now: never scanned, waiting or failed. */
-    @Query("SELECT id FROM episode WHERE download = 'DONE' AND analysis NOT IN ('DONE', 'RUNNING')")
+    @Query(Reads.UNSCANNED)
     suspend fun unscanned(): List<Long>
 
-    @Query("SELECT COALESCE(SUM(downloadedBytes), 0) FROM episode WHERE download = 'DONE'")
+    @Query(Reads.STORED_BYTES)
     fun observeStoredBytes(): Flow<Long>
 
     /** The next scan: a waiting download, in the queue's order first, then the others. */
-    @Query(
-        "SELECT e.id FROM episode e LEFT JOIN queue q ON q.episodeId = e.id " +
-            "WHERE e.analysis = 'WAITING' AND e.download = 'DONE' ORDER BY q.position IS NULL, q.position, e.id LIMIT 1",
-    )
+    @Query(Reads.NEXT_SCAN)
     suspend fun nextScan(): Long?
 
     /** Scans that a stopped worker left as running wait again. Only one scan worker runs, so they are not running. */
@@ -454,7 +510,7 @@ interface EpisodeDao {
     suspend fun cancelScan(id: Long)
 
     /** Episodes whose scan or download Android can have stopped: the app starts them again when they have no work. */
-    @Query("SELECT * FROM episode WHERE analysis IN ('RUNNING', 'WAITING') OR download IN ('RUNNING', 'QUEUED')")
+    @Query(Reads.UNFINISHED)
     suspend fun unfinished(): List<EpisodeEntity>
 
     @Query("SELECT audioUrl FROM episode WHERE showId = :showId ORDER BY publishedAt DESC LIMIT 1")
@@ -491,8 +547,7 @@ interface QueueDao {
 
     /** The episodes in Up next that have no download, and do not download now: a repair for older data. */
     @Query(
-        "SELECT e.id, e.showId, e.publishedAt, e.played, e.download, e.failedAt FROM queue q JOIN episode e ON e.id = q.episodeId " +
-            "WHERE e.download NOT IN ('QUEUED', 'RUNNING', 'DONE')",
+        "$BRIEF JOIN queue q ON q.episodeId = e.id WHERE e.download NOT IN ('QUEUED', 'RUNNING', 'DONE')",
     )
     suspend fun withoutDownload(): List<EpisodeBrief>
 
@@ -517,7 +572,7 @@ interface QueueDao {
 
 @Database(
     entities = [ShowEntity::class, EpisodeEntity::class, QueueEntry::class],
-    version = 10,
+    version = 11,
     exportSchema = true,
     autoMigrations = [
         // 2: each show's play order (newest or oldest unplayed first), from the column's default.
@@ -538,6 +593,8 @@ interface QueueDao {
         AutoMigration(from = 8, to = 9),
         // 10: where a Hybrid show's new releases start (the owner, 2026-12-15).
         AutoMigration(from = 9, to = 10),
+        // 11: indexes for the reads that the lists repeat (a show's page in its order, the downloads, the scans).
+        AutoMigration(from = 10, to = 11),
     ],
 )
 @TypeConverters(Converters::class)

@@ -205,7 +205,7 @@ class AppContainer(
      * owner, 2026-12-14). The queue calls this for every way in ([QueueRepository.onAdded]).
      */
     suspend fun downloadIntoUpNext(episodeIds: List<Long>) =
-        download(db.episodes().getAll(episodeIds).filter { it.download !in IN_QUEUE }.map { it.id }, intoUpNext = false)
+        download(db.episodes().briefsOf(episodeIds).filter { it.download !in IN_QUEUE }.map { it.id }, intoUpNext = false)
 
     /**
      * A repair for older data, when the app opens: Up next's episodes that have no download start one. A download that
@@ -216,8 +216,11 @@ class AppContainer(
         download(db.queue().withoutDownload().filter { it.wantsDownload(now) }.map { it.id })
     }
 
-    /** Puts every unplayed download that is not in the queue into the queue: each time the app opens. */
-    suspend fun queueAllDownloads() = queue.addDownloads(db.shows().subscribed().map { it.id })
+    /**
+     * Puts every unplayed download that is not in the queue into the queue: each time the app opens. Only the shows
+     * that have such a download are read: most times there is none, and the app then reads no episode.
+     */
+    suspend fun queueAllDownloads() = queue.addDownloads(db.episodes().showsToQueue())
 
     /**
      * Takes an episode out of the queue. Every unplayed download is in the queue, so its download goes too: the
@@ -400,7 +403,7 @@ class AppContainer(
         val episodes = db.withTransaction {
             ids.chunked(SQL_CHUNK).flatMap {
                 db.episodes().setPlayedAll(it, played, now)
-                db.episodes().getAll(it)
+                db.episodes().briefsOf(it)
             }
         }
         val showIds = episodes.map { it.showId }.distinct()
