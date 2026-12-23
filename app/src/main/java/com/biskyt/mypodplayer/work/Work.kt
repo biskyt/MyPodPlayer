@@ -31,6 +31,7 @@ import com.biskyt.mypodplayer.data.BackupSchedule
 import com.biskyt.mypodplayer.data.DownloadState
 import com.biskyt.mypodplayer.data.Http
 import com.biskyt.mypodplayer.data.HttpException
+import com.biskyt.mypodplayer.data.LiveProgress
 import com.biskyt.mypodplayer.data.SpeechModel
 import com.biskyt.mypodplayer.data.fileSize
 import com.biskyt.mypodplayer.data.get
@@ -185,7 +186,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 c.db.episodes().setRequestWithoutAds(id, agent == Http.libraryAgent)
                 resumed.response.use {
                     copy(it.body!!.byteStream(), part, append = resumed.appends) { done ->
-                        c.db.episodes().setDownloadProgress(id, done)
+                        c.live.download(id, done)
                         Foreground.show(this@DownloadWorker, note, "Download: ${episode.title}", resumed.share(done))
                     }
                 }
@@ -211,6 +212,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 c.db.episodes().setDownloadFailed(id, failure(e), System.currentTimeMillis())
                 Result.failure()
             }
+        } finally {
+            c.live.download(id, null)
         }
     }
 
@@ -281,8 +284,7 @@ private suspend fun resume(part: File, fetch: suspend (range: String?) -> okhttp
 private const val PARTIAL = 206
 
 /**
- * Copies a download to [file], and reports the bytes so far at most once in [PROGRESS_MS]: each report makes the
- * lists read the database again. Gives the bytes in all.
+ * Copies a download to [file], and reports the bytes so far at most once in [PROGRESS_MS]. Gives the bytes in all.
  */
 private suspend fun copy(input: InputStream, file: File, append: Boolean = false, progress: suspend (Long) -> Unit): Long {
     var done = if (append) file.length() else 0L
@@ -353,10 +355,10 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     show.ads.forEpisode(episode.scanLevel)
                 }
                 c.analyzer.analyse(episode, show.copy(ads = ads)) { step, done ->
-                    // Each save makes the lists read again: at most once a second, and always at a new step.
+                    // At most once a second, and always at a new step.
                     if (throttle.due(force = step != lastStep)) {
                         lastStep = step
-                        c.db.episodes().setAnalysisProgress(id, step, done)
+                        c.live.scan(id, LiveProgress.Scan(step, done))
                         Foreground.show(this, Foreground.SCAN_NOTE, "$step: ${episode.title}", done, processing = true)
                     }
                 }
@@ -385,6 +387,8 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             Log.w("AnalysisWorker", "Scan of episode $id failed", e)
             c.scanLog.add("Scan of \"${episode.title}\" failed: ${failure(e)}")
             c.db.episodes().setAnalysis(id, AnalysisState.FAILED, failure(e))
+        } finally {
+            c.live.scan(id, null)
         }
         return true
     }
@@ -411,7 +415,7 @@ internal fun extension(url: String, mimeType: String?): String {
     }
 }
 
-/** Progress is saved at most this often: each save makes the lists read the database again. */
+/** Progress is reported at most this often: each report draws the episode's card and its notification again. */
 private const val PROGRESS_MS = 1_000L
 
 /** Says when [everyMs] has passed since the last time that it said yes. */

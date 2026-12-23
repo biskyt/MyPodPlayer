@@ -26,11 +26,51 @@ class FeedRepository(
     /** The queue of these shows changed: their downloads can need a top-up. */
     private val onQueued: suspend (Set<Long>) -> Unit,
 ) {
-    suspend fun fetch(url: String): Feed = withContext(Dispatchers.IO) {
-        http.get(url).use { response ->
+    suspend fun fetch(url: String): Feed = read(url, emptyMap()).feed
+
+    /** A feed, and what its host said of its file: the next check can ask for the file only if it changed. */
+    private class Read(val url: String, val feed: Feed, val etag: String?, val lastModified: String?)
+
+    /**
+     * A reply's header as a later request can send it back. OkHttp reads any characters in a reply, but refuses a
+     * request's header that is not plain ASCII: such a tag would stop every later check of the show.
+     */
+    private fun String.toSendBack() = takeIf { text -> text.all { it in ' '..'~' } }
+
+    private suspend fun read(url: String, headers: Map<String, String>): Read = withContext(Dispatchers.IO) {
+        http.get(url, headers = headers).use { response ->
             val body = response.body ?: throw HttpException(response.code, "Empty reply")
-            FeedParser.parse(body.byteStream(), body.contentType()?.charset()?.name())
+            Read(
+                url,
+                FeedParser.parse(body.byteStream(), body.contentType()?.charset()?.name()),
+                response.header("ETag")?.toSendBack(),
+                response.header("Last-Modified")?.toSendBack(),
+            )
         }
+    }
+
+    /**
+     * Checks one show. The request asks only for a file that changed since the last read, with what the host said of
+     * it then (the owner, 2026-12-23: less data and work for each check). "Not changed" (304) saves only the check's
+     * time, with no download and no parse. A host can say "not changed" wrongly, which would hide new episodes: so
+     * after [FULL_CHECK_MS] the whole file is read again. Gives the show's new episodes.
+     */
+    private suspend fun check(show: ShowEntity): List<EpisodeEntity> {
+        val now = System.currentTimeMillis()
+        val headers = buildMap {
+            if (now - show.fetchedAt < FULL_CHECK_MS) {
+                show.etag?.let { put("If-None-Match", it) }
+                show.lastModified?.let { put("If-Modified-Since", it) }
+            }
+        }
+        val read = try {
+            read(show.feedUrl, headers)
+        } catch (e: HttpException) {
+            if (e.code != NOT_MODIFIED || headers.isEmpty()) throw e
+            db.shows().setChecked(show.id, now)
+            return emptyList()
+        }
+        return save(show.id, read.feed, read)
     }
 
     /**
@@ -96,7 +136,7 @@ class FeedRepository(
             db.shows().subscribed().map { show ->
                 async {
                     limit.withPermit {
-                        runCatching { save(show.id, fetch(show.feedUrl)) }.getOrElse { error ->
+                        runCatching { check(show) }.getOrElse { error ->
                             db.shows().setCheckError(show.id, error.message ?: error.javaClass.simpleName)
                             emptyList()
                         }
@@ -153,9 +193,12 @@ class FeedRepository(
      * Saves what a feed says now. Gives the show's new episodes, which are not queued yet. The show is read again here:
      * the user can change its settings while the feed downloads.
      */
-    private suspend fun save(showId: Long, feed: Feed): List<EpisodeEntity> = db.withTransaction {
+    private suspend fun save(showId: Long, feed: Feed, read: Read? = null): List<EpisodeEntity> = db.withTransaction {
         val show = db.shows().get(showId) ?: return@withTransaction emptyList()
         val moved = feed.newFeedUrl?.takeIf { it != show.feedUrl && db.shows().byUrl(it) == null }
+        // The tags are of the address that was read: the user can have changed the feed while it downloaded.
+        val kept = read?.takeIf { moved == null && it.url == show.feedUrl }
+        val now = System.currentTimeMillis()
         db.shows().update(
             show.copy(
                 feedUrl = moved ?: show.feedUrl,
@@ -164,8 +207,12 @@ class FeedRepository(
                 description = feed.description.ifBlank { show.description },
                 imageUrl = feed.imageUrl ?: show.imageUrl,
                 link = feed.link ?: show.link,
-                checkedAt = System.currentTimeMillis(),
+                checkedAt = now,
                 checkError = null,
+                // Only of this address's file: a feed that moved, or a read that kept nothing, starts with none.
+                etag = kept?.etag,
+                lastModified = kept?.lastModified,
+                fetchedAt = if (kept != null) now else 0,
             ),
         )
         val known = db.episodes().known(show.id).associateBy { it.guid }

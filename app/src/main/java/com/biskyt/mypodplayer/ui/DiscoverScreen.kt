@@ -30,7 +30,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +43,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.search.FoundShow
 import kotlinx.coroutines.CancellationException
@@ -59,9 +59,9 @@ fun DiscoverScreen(container: AppContainer) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val adding = remember { mutableStateListOf<String>() }
-    val subscribed by remember { container.db.shows().observeSubscribed() }.collectAsState(initial = emptyList())
+    val subscribed by remember { container.db.shows().observeSubscribed() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val subscribedUrls = subscribed.map { it.feedUrl }.toSet()
-    val settings by container.settings.settings.collectAsState(initial = null)
+    val settings by container.settings.settings.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val message = LocalMessage.current

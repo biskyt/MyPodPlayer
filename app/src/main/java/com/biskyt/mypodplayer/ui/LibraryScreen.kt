@@ -28,7 +28,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -40,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.queue.Priorities
 import com.biskyt.mypodplayer.ui.theme.DIMMED_ALPHA
@@ -48,8 +48,8 @@ import com.biskyt.mypodplayer.ui.theme.DIMMED_ALPHA
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(container: AppContainer, onShow: (Long) -> Unit, onAdd: () -> Unit) {
-    val shows by remember { container.db.shows().observeSubscribed() }.collectAsState(initial = null)
-    val downloaded by remember { container.db.episodes().observeDownloadedCounts() }.collectAsState(initial = emptyMap())
+    val shows by remember { container.db.shows().observeSubscribed() }.collectAsStateWithLifecycle(initialValue = null)
+    val downloaded by remember { container.db.episodes().observeDownloadedCounts() }.collectAsStateWithLifecycle(initialValue = emptyMap())
     Scaffold(
         containerColor = Color.Transparent,
         topBar = { TopAppBar(title = { Text("Your podcasts") }, colors = clearBarColors()) },

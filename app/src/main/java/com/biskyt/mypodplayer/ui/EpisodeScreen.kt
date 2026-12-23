@@ -39,7 +39,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -52,6 +51,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.ads.SegmentKind
 import com.biskyt.mypodplayer.core.ads.Skips
@@ -81,14 +81,16 @@ fun EpisodeScreen(
     onShow: (Long) -> Unit,
     onBack: () -> Unit,
 ) {
-    val row by remember(episodeId) { container.db.episodes().observeRow(episodeId) }.collectAsState(initial = null)
-    val episode by remember(episodeId) { container.db.episodes().observe(episodeId) }.collectAsState(initial = null)
-    val appSkips by remember { container.settings.settings.map { it.skips } }.collectAsState(initial = Skips())
+    val row by remember(episodeId) { container.db.episodes().observeRow(episodeId) }.collectAsStateWithLifecycle(initialValue = null)
+    val episode by remember(episodeId) { container.db.episodes().observe(episodeId) }.collectAsStateWithLifecycle(initialValue = null)
+    val appSkips by remember { container.settings.settings.map { it.skips } }.collectAsStateWithLifecycle(initialValue = Skips())
     val showId = episode?.showId
-    val show by remember(showId) { showId?.let { container.db.shows().observe(it) } ?: flowOf(null) }.collectAsState(initial = null)
+    val show by remember(showId) {
+        showId?.let { container.db.shows().observe(it) } ?: flowOf(null)
+    }.collectAsStateWithLifecycle(initialValue = null)
     // Settings › Skip with the podcast's own choice: the Play button counts the adverts only when they are skipped.
     val skipsAdverts = appSkips.with(show?.ads?.skips).adverts
-    val r = row
+    val r = row?.live()
     // While the row loads, the page shows its Back button. When the episode goes (a refresh removed it), the page closes.
     var loaded by remember(episodeId) { mutableStateOf(false) }
     LaunchedEffect(r == null) {

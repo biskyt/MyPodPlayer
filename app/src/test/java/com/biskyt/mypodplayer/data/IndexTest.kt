@@ -10,8 +10,7 @@ import org.robolectric.RobolectricTestRunner
 
 /**
  * The reads that the lists repeat use an index (database version 11). Each write to a table makes every open list
- * read again: the player saves its place each 5 s, and a download or a scan its progress each second. Without an
- * index, each such read went through every episode's row.
+ * read again. Without an index, each such read went through every episode's row.
  */
 @RunWith(RobolectricTestRunner::class)
 class IndexTest {

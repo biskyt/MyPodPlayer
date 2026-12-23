@@ -10,6 +10,8 @@ import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,8 +19,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.SubcomposeAsyncImage
 import com.biskyt.mypodplayer.core.ads.SegmentKind
+import com.biskyt.mypodplayer.data.EpisodeRow
+import com.biskyt.mypodplayer.data.LiveProgress
+import com.biskyt.mypodplayer.data.with
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.TimeUnit
@@ -34,6 +40,20 @@ fun shareFile(context: android.content.Context, file: java.io.File, title: Strin
     ).setType("text/plain").putExtra(android.content.Intent.EXTRA_STREAM, uri)
         .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
     context.startActivity(android.content.Intent.createChooser(send, title))
+}
+
+/** The player's place and the progress of downloads and scans, as they are now. Null: only the saved values show. */
+val LocalLive = staticCompositionLocalOf<LiveProgress?> { null }
+
+/**
+ * The row with what is known of its episode now ([LiveProgress]): the player's place, a download's bytes and a scan's
+ * step are not saved each second.
+ */
+@Composable
+fun EpisodeRow.live(): EpisodeRow {
+    val live = LocalLive.current ?: return this
+    val now by remember(live, id) { live.of(id) }.collectAsStateWithLifecycle(initialValue = null)
+    return with(now)
 }
 
 /** Opens an episode's details page. */

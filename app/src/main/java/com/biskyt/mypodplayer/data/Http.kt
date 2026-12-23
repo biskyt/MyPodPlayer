@@ -23,12 +23,6 @@ object Http {
     /** The user agent of a show's downloads: [libraryAgent] when the show asks for no inserted adverts. */
     fun agentFor(askWithoutAds: Boolean) = if (askWithoutAds) libraryAgent else userAgent
 
-    /**
-     * The user agent of the compare's second download: always the other one. An ad server chooses adverts by the
-     * user agent, so the other one makes a difference more likely.
-     */
-    fun otherAgent(askWithoutAds: Boolean) = agentFor(!askWithoutAds)
-
     fun client(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -48,10 +42,14 @@ object Http {
 
 class HttpException(val code: Int, message: String) : IOException(message)
 
-fun OkHttpClient.get(url: String, agent: String? = null, range: String? = null): Response {
+/** The HTTP answer "not changed" to a request for a file only if it changed (`If-None-Match`, `If-Modified-Since`). */
+const val NOT_MODIFIED = 304
+
+fun OkHttpClient.get(url: String, agent: String? = null, range: String? = null, headers: Map<String, String> = emptyMap()): Response {
     val builder = Request.Builder().url(url)
     agent?.let { builder.header("User-Agent", it) }
     range?.let { builder.header("Range", it) }
+    headers.forEach { (name, value) -> builder.header(name, value) }
     val response = newCall(builder.build()).execute()
     if (!response.isSuccessful) {
         response.close()

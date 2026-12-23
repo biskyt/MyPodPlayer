@@ -30,7 +30,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -43,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.feed.PodcastHost
 import com.biskyt.mypodplayer.core.queue.PlayOrder
@@ -61,10 +61,10 @@ fun ShowScreen(
     actionsFor: (EpisodeRow) -> List<EpisodeAction>,
     onBack: () -> Unit,
 ) {
-    val show by remember(showId) { container.db.shows().observe(showId) }.collectAsState(initial = null)
-    val episodes by remember(showId) { container.db.episodes().observeRows(showId) }.collectAsState(initial = emptyList())
-    val playingId by connection.playingId.collectAsState()
-    val hidePlayed by remember { container.settings.settings.map { it.hidePlayed } }.collectAsState(initial = false)
+    val show by remember(showId) { container.db.shows().observe(showId) }.collectAsStateWithLifecycle(initialValue = null)
+    val episodes by remember(showId) { container.db.episodes().observeRows(showId) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val playingId by connection.playingId.collectAsStateWithLifecycle()
+    val hidePlayed by remember { container.settings.settings.map { it.hidePlayed } }.collectAsStateWithLifecycle(initialValue = false)
     var settings by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
@@ -158,7 +158,7 @@ fun ShowScreen(
                     playing = row.id == playingId,
                     showArt = false,
                     onPlay = { connection.play(row.id) },
-                    actions = { actionsFor(row) },
+                    actions = actionsFor,
                 )
             }
         }

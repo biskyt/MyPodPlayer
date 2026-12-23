@@ -35,7 +35,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.data.AnalysisState
 import com.biskyt.mypodplayer.data.DownloadState
@@ -79,10 +79,10 @@ enum class QueueFilter(val label: String, val keep: (EpisodeRow) -> Boolean) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueScreen(container: AppContainer, connection: PlayerConnection, actionsFor: (EpisodeRow) -> List<EpisodeAction>) {
-    val rows by container.queue.rows.collectAsState(initial = emptyList())
-    val checking by container.isChecking.collectAsState()
-    val playingId by connection.playingId.collectAsState()
-    val stored by remember { container.db.episodes().observeStoredBytes() }.collectAsState(initial = 0L)
+    val rows by container.queue.rows.collectAsStateWithLifecycle(initialValue = emptyList())
+    val checking by container.isChecking.collectAsStateWithLifecycle()
+    val playingId by connection.playingId.collectAsStateWithLifecycle()
+    val stored by remember { container.db.episodes().observeStoredBytes() }.collectAsStateWithLifecycle(initialValue = 0L)
     val scope = rememberCoroutineScope()
     val message = LocalMessage.current
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -259,7 +259,7 @@ private fun ReorderableQueue(
                 row = row,
                 playing = row.id == playingId,
                 onPlay = { connection.play(row.id) },
-                actions = { actionsFor(row) },
+                actions = actionsFor,
                 leading = {
                     if (canMove) {
                         Icon(

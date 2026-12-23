@@ -43,7 +43,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +56,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.core.ads.Segment
 import com.biskyt.mypodplayer.data.EpisodeRow
@@ -72,10 +72,10 @@ import kotlinx.coroutines.flow.flowOf
  */
 @Composable
 fun PlayerScreen(container: AppContainer, connection: PlayerConnection, onClose: (() -> Unit)?) {
-    val player by connection.player.collectAsState()
+    val player by connection.player.collectAsStateWithLifecycle()
     val e = rememberRow(container, player.episodeId)
-    val settings by container.settings.settings.collectAsState(initial = null)
-    val sleepAt by connection.sleepAt.collectAsState()
+    val settings by container.settings.settings.collectAsStateWithLifecycle(initialValue = null)
+    val sleepAt by connection.sleepAt.collectAsStateWithLifecycle()
     val openEpisode = LocalOpenEpisode.current
     Column(
         Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 8.dp),
@@ -201,7 +201,7 @@ private fun SmallAction(icon: ImageVector, label: String, onClick: () -> Unit) {
 @Composable
 private fun NextUp(container: AppContainer, playingId: Long, onOpen: (Long) -> Unit) {
     // The queue's own rule, so that the card shows the episode that plays next.
-    val nextId by remember(playingId) { container.queue.observeNextAfter(playingId) }.collectAsState(initial = null)
+    val nextId by remember(playingId) { container.queue.observeNextAfter(playingId) }.collectAsStateWithLifecycle(initialValue = null)
     val next = rememberRow(container, nextId) ?: return
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -295,7 +295,7 @@ const val MINI_PLAYER = "mini-player"
 /** The small player over the tabs. Tap it to open the full player. */
 @Composable
 fun MiniPlayer(container: AppContainer, connection: PlayerConnection, onOpen: () -> Unit) {
-    val player by connection.player.collectAsState()
+    val player by connection.player.collectAsStateWithLifecycle()
     val e = rememberRow(container, player.episodeId) ?: return
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -331,6 +331,8 @@ fun MiniPlayer(container: AppContainer, connection: PlayerConnection, onOpen: ()
 /** The playing episode's row: its title, show, art, length and found parts. */
 @Composable
 internal fun rememberRow(container: AppContainer, id: Long?): EpisodeRow? {
-    val row by remember(id) { id?.let { container.db.episodes().observeRow(it) } ?: flowOf(null) }.collectAsState(initial = null)
+    val row by remember(id) {
+        id?.let { container.db.episodes().observeRow(it) } ?: flowOf(null)
+    }.collectAsStateWithLifecycle(initialValue = null)
     return row
 }

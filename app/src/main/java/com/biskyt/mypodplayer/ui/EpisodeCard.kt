@@ -61,13 +61,16 @@ data class EpisodeAction(val label: String, val role: Role = Role.OTHER, val run
 fun EpisodeCard(
     row: EpisodeRow,
     onPlay: () -> Unit,
-    /** The menu, made when it opens: a list redraws its cards often. */
-    actions: () -> List<EpisodeAction>,
+    /** The menu, made when it opens, for the row as it is now: a list redraws its cards often. */
+    actions: (EpisodeRow) -> List<EpisodeAction>,
     modifier: Modifier = Modifier,
     playing: Boolean = false,
     showArt: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
 ) {
+    // The card shows the place and the progress as they are now.
+    @Suppress("NAME_SHADOWING")
+    val row = row.live()
     var menu by remember { mutableStateOf(false) }
     val open = LocalOpenEpisode.current
     Surface(
@@ -119,7 +122,7 @@ fun EpisodeCard(
                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         if (menu) {
-                            actions().forEach { action ->
+                            actions(row).forEach { action ->
                                 DropdownMenuItem(text = { Text(action.label) }, onClick = {
                                     menu = false
                                     action.run()
