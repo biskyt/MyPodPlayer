@@ -27,6 +27,8 @@ class MainActivity : Activity() {
     private lateinit var text: TextView
     private lateinit var scroll: ScrollView
     private lateinit var start: Button
+    private lateinit var decode: Button
+    private var decodeOnly = false
 
     /** Says whether the phone must stay on Wi-Fi: large, at the top. */
     private lateinit var wifi: TextView
@@ -38,7 +40,17 @@ class MainActivity : Activity() {
         wifi = TextView(this).apply { textSize = 20f; setPadding(24, 24, 24, 24) }
         start = Button(this).apply {
             this.text = "Start the scan test (about 1 hour)"
-            setOnClickListener { begin() }
+            setOnClickListener {
+                decodeOnly = false
+                begin()
+            }
+        }
+        decode = Button(this).apply {
+            this.text = "Start the decode test (about 5 min, 50 MB)"
+            setOnClickListener {
+                decodeOnly = true
+                begin()
+            }
         }
         // Android 15 and later draw the app under the system bars: keep the button clear of them.
         setContentView(
@@ -50,6 +62,7 @@ class MainActivity : Activity() {
                 }
                 orientation = LinearLayout.VERTICAL
                 addView(wifi)
+                addView(decode)
                 addView(start)
                 addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             },
@@ -88,6 +101,7 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         start.isEnabled = !LabService.running
+        decode.isEnabled = !LabService.running
         wifi.visibility = if (LabService.running) View.VISIBLE else View.GONE
         if (LabService.downloadsDone) {
             wifi.text = "ALL DOWNLOADS ARE DONE.\nIt is safe to turn off Wi-Fi and leave home."
@@ -118,8 +132,9 @@ class MainActivity : Activity() {
 
     private fun go() {
         text.text = ""
-        LabService.start(this)
+        LabService.start(this, decodeOnly)
         start.isEnabled = false
+        decode.isEnabled = false
     }
 }
 

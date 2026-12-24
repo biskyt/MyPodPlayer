@@ -126,6 +126,34 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
         return name
     }
 
+    /** The short decode test ([DecodeTest]) on one episode, with its own report. Gives the report's name. */
+    fun runDecodeTest(): String {
+        val started = LocalDateTime.now()
+        val (saved, _) = open("decode-test-${started.format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss"))}.txt")
+        LabService.report = saved
+        line("Decode test, $started")
+        line("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}. The screen is " +
+            (if (context.getSystemService(android.os.PowerManager::class.java).isInteractive) "on" else "off") + " at the start.")
+        step("Decode test") {
+            val show = ScanTest.SHOWS[1]
+            val test = ScanTest(context, measure, ::line, mutableListOf()) {}
+            val episode = test.episode(show) { url, file -> downloads.download(url, file) } ?: error("No episode")
+            val file = File(context.cacheDir, "decode-test.mp3")
+            line("${show.name} · ${episode.title}")
+            downloads.download(episode.url, file, agent = ASK_AGENT)
+            try {
+                DecodeTest(measure, ::line).run(file)
+            } finally {
+                file.delete()
+            }
+        }
+        line("")
+        line("The run ended.")
+        runCatching { out?.close() }
+        out = null
+        return saved
+    }
+
     /** A downloaded episode from the record, or null when its download failed. */
     private fun saved(state: LabState, i: Int): ScanTest.Saved? {
         val file = File(state.dir, "$i.mp3").takeIf { it.exists() } ?: return null

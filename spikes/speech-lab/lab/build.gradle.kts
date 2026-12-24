@@ -10,8 +10,8 @@ android {
         applicationId = "com.biskyt.mypodplayer.lab"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
     }
     signingConfigs {
         getByName("debug") {
@@ -23,6 +23,8 @@ android {
     }
     // The advert classifier's weights, as the app has them.
     sourceSets["main"].assets.srcDir("../../../app/src/main/assets")
+    // Not debuggable: Android runs a debuggable app's code and its calls into native code slower, and the lab measures time.
+    buildTypes { getByName("debug") { isDebuggable = false } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

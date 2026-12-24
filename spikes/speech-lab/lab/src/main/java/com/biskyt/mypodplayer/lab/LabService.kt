@@ -23,6 +23,7 @@ class LabService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running) return START_STICKY
         running = true
+        val decodeOnly = intent?.getBooleanExtra(DECODE, false) == true
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Speech lab", NotificationManager.IMPORTANCE_LOW))
         val note = { text: String, ongoing: Boolean ->
@@ -57,7 +58,7 @@ class LabService : Service() {
                     manager.notify(NOTE, note(line.take(NOTE_TEXT), true))
                 }
             }
-            val saved = runCatching {
+            val saved = if (decodeOnly) runCatching { lab.runDecodeTest() }.getOrNull() else runCatching {
                 lab.run {
                     downloadsDone = true
                     if (wifi.isHeld) wifi.release()
@@ -100,6 +101,10 @@ class LabService : Service() {
 
         val log = StringBuilder()
 
-        fun start(context: Context) = context.startForegroundService(Intent(context, LabService::class.java))
+        private const val DECODE = "decode"
+
+        /** [decodeOnly]: the short decode test, not the scan test. */
+        fun start(context: Context, decodeOnly: Boolean = false) =
+            context.startForegroundService(Intent(context, LabService::class.java).putExtra(DECODE, decodeOnly))
     }
 }
