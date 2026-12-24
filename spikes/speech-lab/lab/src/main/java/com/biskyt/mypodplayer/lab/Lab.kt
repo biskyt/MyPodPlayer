@@ -142,7 +142,7 @@ class Lab(private val context: Context, private val log: (String) -> Unit) {
             line("${show.name} · ${episode.title}")
             downloads.download(episode.url, file, agent = ASK_AGENT)
             try {
-                DecodeTest(measure, ::line).run(file)
+                DecodeTest(context, measure, ::line).run(file)
             } finally {
                 file.delete()
             }

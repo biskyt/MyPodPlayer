@@ -46,7 +46,7 @@ class MainActivity : Activity() {
             }
         }
         decode = Button(this).apply {
-            this.text = "Start the decode test (about 5 min, 50 MB)"
+            this.text = "Start the decode test, part 2 (about 6 min, 50 MB)"
             setOnClickListener {
                 decodeOnly = true
                 begin()

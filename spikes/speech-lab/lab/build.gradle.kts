@@ -6,12 +6,16 @@ plugins {
 android {
     namespace = "com.biskyt.mypodplayer.lab"
     compileSdk = 36
+    ndkVersion = "27.2.12479018"
+    externalNativeBuild { ndkBuild { path = file("src/main/jni/Android.mk") } }
     defaultConfig {
+        // The phone's own kind of processor only.
+        ndk { abiFilters += "arm64-v8a" }
         applicationId = "com.biskyt.mypodplayer.lab"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
     }
     signingConfigs {
         getByName("debug") {
