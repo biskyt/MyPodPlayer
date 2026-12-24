@@ -6,16 +6,14 @@ plugins {
 android {
     namespace = "com.biskyt.mypodplayer.lab"
     compileSdk = 36
-    ndkVersion = "27.2.12479018"
-    externalNativeBuild { ndkBuild { path = file("src/main/jni/Android.mk") } }
     defaultConfig {
         // The phone's own kind of processor only.
         ndk { abiFilters += "arm64-v8a" }
         applicationId = "com.biskyt.mypodplayer.lab"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "0.5"
     }
     signingConfigs {
         getByName("debug") {
@@ -40,6 +38,14 @@ android {
         }
     }
 }
+
+// The app's own decoder, as the app has it now: the lab checks it on the phone before a release.
+val appDecoder = tasks.register<Copy>("appDecoder") {
+    from("../../../app/src/main/java/com/biskyt/mypodplayer/analysis/AudioDecoder.kt")
+    into(layout.buildDirectory.dir("appDecoder/com/biskyt/mypodplayer/analysis"))
+}
+android.sourceSets["main"].kotlin.srcDir(layout.buildDirectory.dir("appDecoder"))
+tasks.named("preBuild") { dependsOn(appDecoder) }
 
 kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 

@@ -1,15 +1,12 @@
 package com.biskyt.mypodplayer.lab
 
 import android.content.Context
-import android.media.MediaCodec
-import android.media.MediaCodecList
-import android.media.MediaExtractor
-import android.media.MediaFormat
 import android.os.PowerManager
-import com.biskyt.mypodplayer.core.ads.Resampler
+import com.biskyt.mypodplayer.analysis.AudioDecoder as NewDecoder
 import com.biskyt.mypodplayer.core.whisper.LogMel
+import com.biskyt.mypodplayer.core.whisper.TimestampRules
+import com.biskyt.mypodplayer.core.whisper.Tokens
 import java.io.File
-import java.nio.ByteOrder
 import kotlin.math.abs
 
 /**
@@ -34,24 +31,29 @@ class DecodeTest(private val context: Context, private val measure: Measure, pri
         override fun toString() = "$codec, $inputs buffers in, $outputs out, $samples samples, sum $sum"
     }
 
+    /**
+     * Part 3: the app's own new decoder (`analysis/AudioDecoder.kt`, 64 frames in each buffer, with its check) against
+     * the old way, on three parts of the file. The amounts of sound must be the same but for the parts' ends.
+     */
     fun run(file: File) {
-        line("File: ${file.length() shr 20} MB. Each way decodes the first ${SPAN_MS / 60_000} minutes to mono at 16 kHz.")
+        val lengthMs = AudioDecoder.durationMs(file) ?: error("No length")
+        line("File: ${file.length() shr 20} MB, ${lengthMs / 1000} s.")
         waitForScreenOff()
-        val google = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { !it.isEncoder && it.name == GOOGLE_MP3 }?.name
-        line("Android's own MP3 decoder ($GOOGLE_MP3) is ${if (google == null) "NOT on this phone" else "on this phone"}.")
-        step("As the app now: 1 frame in each buffer") { system(file, null, 1) }
-        if (google != null) step("Android's own decoder by name, 1 frame in each buffer") { system(file, google, 1) }
-        for (frames in listOf(4, 16, 64, 1000)) {
-            step("The phone's usual decoder, up to $frames frames in each buffer") { system(file, null, frames) }
-            if (google != null) step("Android's own decoder, up to $frames frames in each buffer") { system(file, google, frames) }
+        val parts = listOf(0L..600_000L, 1_234_567L..1_300_000L, (lengthMs - 300_000)..lengthMs, 0L..lengthMs)
+        for (part in parts) {
+            val name = "${part.first / 1000.0}–${part.last / 1000.0} s"
+            step("Old way, $name") {
+                Sound("as before", 0, 0).also { AudioDecoder.decode(file, part.first, part.last, LogMel.RATE, it::add) }
+            }
+            step("The app's new decoder, $name") {
+                Sound("new", 0, 0).also { NewDecoder.decode(file, part.first, part.last, LogMel.RATE, it::add) }
+            }
         }
-        step("A decoder inside the app (minimp3)") {
-            val sound = Sound("minimp3", 0, 0)
-            val samples = Mp3.decode(file.path, SPAN_MS, LogMel.RATE) { pcm, count -> sound.add(pcm, count) }
-            check(samples == sound.samples) { "The decoder gave $samples samples, and the app got ${sound.samples}" }
-            sound
-        }
-        step("As the app now, again (to see if the phone's speed changed during the test)") { system(file, null, 1) }
+        val tokens = Tokens.MULTILINGUAL
+        val logits = FloatArray(tokens.vocabulary) { (it % 97) / 10f }
+        val history = listOf(tokens.firstTime, 300, 400)
+        val (_, rules) = measure.run { repeat(RULE_STEPS) { TimestampRules.next(logits.copyOf(), history, tokens) } }
+        line("Step Whisper's rules, the quick form, $RULE_STEPS decoder steps (0.8 ms a step before): $rules")
     }
 
     private fun step(name: String, block: () -> Sound) {
@@ -70,93 +72,8 @@ class DecodeTest(private val context: Context, private val measure: Measure, pri
         line("The screen is ${if (power.isInteractive) "ON (the wait ended)" else "off"}: the test starts.")
     }
 
-    /**
-     * The first [SPAN_MS] of [file] through the phone's decoder ([codecName], or the phone's choice for the file's
-     * type), with up to [frames] MP3 frames in each input buffer.
-     */
-    @Suppress("CyclomaticComplexMethod", "NestedBlockDepth")
-    private fun system(file: File, codecName: String?, frames: Int): Sound {
-        val extractor = MediaExtractor()
-        extractor.setDataSource(file.path)
-        val track = (0 until extractor.trackCount).first { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
-        extractor.selectTrack(track)
-        val format = extractor.getTrackFormat(track)
-        if (frames > 1) format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, BIG_INPUT)
-        val codec = if (codecName != null) MediaCodec.createByCodecName(codecName) else MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
-        val toUs = SPAN_MS * 1000
-        var inputs = 0
-        var outputs = 0
-        val sound = Sound(codec.name, 0, 0)
-        try {
-            codec.configure(format, null, null, 0)
-            codec.start()
-            val info = MediaCodec.BufferInfo()
-            var inputDone = false
-            var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            var resampler: Resampler? = null
-            var shorts = ShortArray(0)
-            while (true) {
-                if (!inputDone) {
-                    val inIndex = codec.dequeueInputBuffer(TIMEOUT_US)
-                    if (inIndex >= 0) {
-                        val buffer = codec.getInputBuffer(inIndex)!!
-                        val timeUs = extractor.sampleTime
-                        var size = 0
-                        var taken = 0
-                        // Whole frames, one after another, while they fit in the buffer.
-                        while (taken < frames && extractor.sampleTime in 0..toUs && size + extractor.sampleSize <= buffer.capacity()) {
-                            val n = extractor.readSampleData(buffer, size)
-                            if (n < 0) break
-                            size += n
-                            taken++
-                            extractor.advance()
-                        }
-                        if (taken == 0) {
-                            codec.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            codec.queueInputBuffer(inIndex, 0, size, timeUs, 0)
-                            inputs++
-                        }
-                    }
-                }
-                val outIndex = codec.dequeueOutputBuffer(info, TIMEOUT_US)
-                if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    channels = codec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                    rate = codec.outputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                    resampler = null
-                } else if (outIndex >= 0) {
-                    if (info.size > 0) {
-                        outputs++
-                        val count = info.size / 2
-                        if (shorts.size < count) shorts = ShortArray(count)
-                        val buffer = codec.getOutputBuffer(outIndex)!!
-                        buffer.position(info.offset)
-                        buffer.order(ByteOrder.nativeOrder()).asShortBuffer().get(shorts, 0, count)
-                        val r = resampler ?: Resampler(rate, channels, LogMel.RATE).also { resampler = it }
-                        r.add(shorts, count / channels, sound::add)
-                    }
-                    codec.releaseOutputBuffer(outIndex, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
-                }
-            }
-        } finally {
-            runCatching { codec.stop() }
-            codec.release()
-            extractor.release()
-        }
-        return Sound(sound.codec, inputs, outputs).also {
-            it.samples = sound.samples
-            it.sum = sound.sum
-        }
-    }
-
     private companion object {
-        const val SPAN_MS = 10 * 60_000L
-        const val TIMEOUT_US = 10_000L
-        const val GOOGLE_MP3 = "c2.android.mp3.decoder"
-        const val BIG_INPUT = 1 shl 18
+        const val RULE_STEPS = 2_000
         const val SCREEN_WAIT_MS = 120_000L
         const val SCREEN_POLL_MS = 500L
         const val SETTLE_MS = 5_000L
