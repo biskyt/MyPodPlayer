@@ -21,6 +21,7 @@ See also:
 - **Write in plain English.** Use the `plain-english` skill (`.claude/skills/plain-english/SKILL.md`) for all text: documentation, code comments that explain behaviour, commit messages, PR descriptions, release notes and the app's own text (the owner, 2026-12-12).
 - **Run `/simplify` and `/code-review` before every commit** (the owner, 2026-12-12). Apply their findings, or note why one is skipped. Never commit first and review afterwards.
 - **Everything in one release** (the owner, 2026-12-12): 1.0.0 (2026-12-14) had every feature. Work in progress adds to the unreleased version's CHANGELOG section, with no new number.
+- **All processing is on the phone** (the owner, 2026-12-24: "Using a cloud service is 100% not allowed. It must be processed locally"). No audio, transcript or other content of an episode goes to a cloud service for a transcript, a scan or any other work. Do not propose one. The network is only for feeds, audio and model downloads.
 - **Keep overhead and risk low.** Prefer small, well-tested changes.
 - **Flaky tests must be root-caused and fixed.** Do not re-run CI to get a pass. Never skip, disable or quarantine a test.
 - **Long waits (CI, test loops, agents) go in the background.**
