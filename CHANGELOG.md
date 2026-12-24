@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.8
+- Light and full scans are faster and use less battery: the search for music now does half the work.
+- A light scan reads a little more of an episode round its music, so it finds some adverts that it missed before.
+
 ## 1.1.7
 - Advert scans are much faster and use less battery: the app now reads an MP3 file's sound about 12 times as fast.
 - Transcripts on the phone take a little less time for each word.

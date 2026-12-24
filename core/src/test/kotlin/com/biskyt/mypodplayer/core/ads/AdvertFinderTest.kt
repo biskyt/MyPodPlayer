@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -97,22 +98,50 @@ class AdvertFinderTest {
 
     @Test
     fun theLightScanTranscribesTheEdgesTheMusicAndTheComparesFinds() {
-        val hour = 3_600_000L
-        // Music from 30 min for 20 s: marks of 0.975 s each.
-        val marks = CharArray((hour / MusicMap.STEP_MS).toInt()) { 's' }
-        for (i in 0 until 21) marks[(1_800_000 / MusicMap.STEP_MS).toInt() + i] = 'm'
+        // Music from 30 min for 20 s.
         val ranges = LightScan.ranges(
-            hour,
-            MusicMap(String(marks)),
+            HOUR,
+            hourWithMusic(21),
             listOf(Segment(2_700_000, 2_760_000, SegmentKind.AD, SegmentSource.COMPARE))
         )
         assertEquals(0L, ranges.first().first)
-        assertEquals(hour, ranges.last().last)
-        assertTrue(ranges.toString(), ranges.any { 1_800_000L in it })
+        assertEquals(HOUR, ranges.last().last)
+        assertTrue(ranges.toString(), ranges.any { HALF_HOUR in it })
         assertTrue(ranges.toString(), ranges.any { 2_730_000L in it })
         // Not the quiet middle of the show.
         assertTrue(ranges.toString(), ranges.none { 1_200_000L in it })
-        assertTrue(ranges.sumOf { it.last - it.first } < hour / 2)
+        assertTrue(ranges.sumOf { it.last - it.first } < HOUR / 2)
+    }
+
+    /** An hour of speech with [marks] marks of music (0.975 s each) from 30 minutes. */
+    private fun hourWithMusic(marks: Int): MusicMap {
+        val all = CharArray((HOUR / MusicMap.STEP_MS).toInt()) { 's' }
+        for (i in 0 until marks) all[(HALF_HOUR / MusicMap.STEP_MS).toInt() + 2 + i] = 'm'
+        return MusicMap(String(all))
+    }
+
+    @Test
+    fun fourSecondsOfMusicMakeAMusicArea() {
+        fun readsTheMiddle(marks: Int) = LightScan.ranges(HOUR, hourWithMusic(marks), emptyList()).any { HALF_HOUR in it }
+        assertTrue(readsTheMiddle(4))
+        assertFalse(readsTheMiddle(3))
+    }
+
+    @Test
+    fun theModelRunsOnEverySecondWindowOfTheMusicMap() {
+        val model = "smsmm.s".iterator()
+        var runs = 0
+        val marks = MusicMap.Builder()
+        repeat(7) {
+            marks.add {
+                runs++
+                model.next()
+            }
+        }
+        // Each window that the model does not run on keeps the mark before it.
+        assertEquals("ssmmssm", marks.build().marks)
+        assertEquals(4, runs)
+        assertEquals(7, marks.size)
     }
 
     @Test
@@ -120,5 +149,10 @@ class AdvertFinderTest {
         val map = MusicMap("ssmmMs..")
         assertEquals(3, map.seconds(0, 8 * MusicMap.STEP_MS))
         assertEquals(1, map.seconds(4 * MusicMap.STEP_MS, 6 * MusicMap.STEP_MS))
+    }
+
+    private companion object {
+        const val HOUR = 3_600_000L
+        const val HALF_HOUR = HOUR / 2
     }
 }
