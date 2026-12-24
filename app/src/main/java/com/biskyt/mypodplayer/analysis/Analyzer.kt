@@ -102,6 +102,11 @@ class Analyzer(
                         log("$name waits: ${it.message}")
                         throw it
                     }
+                    // The decoder dropped sound: the whole scan runs again, with the slow decode.
+                    if (it is SoundLost) {
+                        log("$name stopped: ${it.message}")
+                        throw it
+                    }
                     notes += "$name: failed after $seconds: ${it.message ?: it.javaClass.simpleName}"
                 }
                 log(notes.last())
@@ -239,7 +244,7 @@ class Analyzer(
 
     private fun fingerprint(file: File, fromMs: Long, toMs: Long): Fingerprint {
         val builder = Fingerprint.Builder()
-        AudioDecoder.decode(file, maxOf(0, fromMs), toMs, Fingerprint.SAMPLE_RATE, builder::add)
+        AudioDecoder.decode(file, fromMs, toMs, Fingerprint.SAMPLE_RATE, builder::add)
         return builder.build()
     }
 

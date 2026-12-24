@@ -27,6 +27,8 @@ class MainActivity : Activity() {
     private lateinit var text: TextView
     private lateinit var scroll: ScrollView
     private lateinit var start: Button
+    private lateinit var decode: Button
+    private var decodeOnly = false
 
     /** Says whether the phone must stay on Wi-Fi: large, at the top. */
     private lateinit var wifi: TextView
@@ -37,8 +39,18 @@ class MainActivity : Activity() {
         scroll = ScrollView(this).apply { addView(text) }
         wifi = TextView(this).apply { textSize = 20f; setPadding(24, 24, 24, 24) }
         start = Button(this).apply {
-            this.text = "Start the tests (about 1 hour 30 min)"
-            setOnClickListener { begin() }
+            this.text = "Start the scan test (about 1 hour)"
+            setOnClickListener {
+                decodeOnly = false
+                begin()
+            }
+        }
+        decode = Button(this).apply {
+            this.text = "Start the decode test, part 3 (about 4 min, 50 MB)"
+            setOnClickListener {
+                decodeOnly = true
+                begin()
+            }
         }
         // Android 15 and later draw the app under the system bars: keep the button clear of them.
         setContentView(
@@ -50,6 +62,7 @@ class MainActivity : Activity() {
                 }
                 orientation = LinearLayout.VERTICAL
                 addView(wifi)
+                addView(decode)
                 addView(start)
                 addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             },
@@ -61,10 +74,12 @@ class MainActivity : Activity() {
         // A run that Android stopped goes on after its last finished step.
         if (!LabService.running && LabState(this).unfinished) LabService.start(this)
         text.text = synchronized(LabService.log) { LabService.log.lines().filter(::shown).joinToString("\n") }.ifEmpty {
-            "First every download: 10 episodes, 7 copies each (about 5 GB, stay on Wi-Fi). Then the speech tests on the " +
-                "kept episodes, with no network. A large note at the top says when Wi-Fi can go.\n" +
-                "The tests go on with the screen off. If Android stops them, they go on after the last finished step.\n" +
-                "The report is written to Download/Speech lab as the run goes.\n"
+            "The scan test: where a scan's time and battery go, step by step, on 10 episodes.\n" +
+                "First every download: the models (160 MB) and 10 episodes, 2 copies each (about 1.5 GB, stay on Wi-Fi). " +
+                "Then the scans, with no network. A large note at the top says when Wi-Fi can go.\n" +
+                "For true battery numbers, take the phone OFF the charger, with 50% or more.\n" +
+                "The test goes on with the screen off. If Android stops it, it goes on after the last finished step.\n" +
+                "The report is written to Download/Speech lab as the run goes: share that file when the run ends.\n"
         }
         LabService.listener = { line -> runOnUiThread { if (line.isEmpty()) refresh() else append(line) } }
         refresh()
@@ -86,9 +101,10 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         start.isEnabled = !LabService.running
+        decode.isEnabled = !LabService.running
         wifi.visibility = if (LabService.running) View.VISIBLE else View.GONE
         if (LabService.downloadsDone) {
-            wifi.text = "ALL DOWNLOADS ARE DONE.\nIt is safe to turn off Wi-Fi and leave home. Keep the phone charged."
+            wifi.text = "ALL DOWNLOADS ARE DONE.\nIt is safe to turn off Wi-Fi and leave home."
             wifi.setBackgroundColor(Color.rgb(0x1B, 0x5E, 0x20))
         } else {
             wifi.text = "Downloads are running.\nStay on Wi-Fi until this says that all downloads are done."
@@ -116,9 +132,10 @@ class MainActivity : Activity() {
 
     private fun go() {
         text.text = ""
-        LabService.start(this)
+        LabService.start(this, decodeOnly)
         start.isEnabled = false
+        decode.isEnabled = false
     }
 }
 
-private val RAW = Regex("^(B |T |Marks |Loud |Reference )")
+private val RAW = Regex("^(T |Marks |Reference |Found )")

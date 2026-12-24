@@ -17,6 +17,7 @@ import com.biskyt.mypodplayer.AppContainer
 import com.biskyt.mypodplayer.PodApp
 import com.biskyt.mypodplayer.analysis.ModelFiles
 import com.biskyt.mypodplayer.analysis.ModelNotReady
+import com.biskyt.mypodplayer.analysis.SoundLost
 import com.biskyt.mypodplayer.analysis.WhisperFiles
 import com.biskyt.mypodplayer.backup.AppBackup
 import com.biskyt.mypodplayer.backup.BackupFiles
@@ -383,6 +384,10 @@ class AnalysisWorker(context: Context, params: WorkerParameters) : CoroutineWork
             c.scanLog.add("Scan of \"${episode.title}\" waits: ${e.message}")
             c.db.episodes().scanWaitsAgain(id)
             return false
+        } catch (e: SoundLost) {
+            // The decoder now gets one frame in each buffer: the same scan runs again at once.
+            c.scanLog.add("Scan of \"${episode.title}\" runs again with the slow decode: ${e.message}")
+            c.db.episodes().scanWaitsAgain(id)
         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
             Log.w("AnalysisWorker", "Scan of episode $id failed", e)
             c.scanLog.add("Scan of \"${episode.title}\" failed: ${failure(e)}")

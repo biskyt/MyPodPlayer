@@ -9,8 +9,8 @@ import java.io.File
  * until their speech tests are done.
  */
 class LabState(context: Context) {
-    private val file = File(context.filesDir, "lab-state.txt")
-    val dir = File(context.filesDir, "lab-episodes")
+    private val file = File(context.filesDir, "scan-state.txt")
+    val dir = File(context.filesDir, "scan-episodes")
 
     private fun lines() = if (file.exists()) file.readLines() else emptyList()
 

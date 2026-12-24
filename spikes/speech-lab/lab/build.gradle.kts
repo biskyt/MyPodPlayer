@@ -7,11 +7,13 @@ android {
     namespace = "com.biskyt.mypodplayer.lab"
     compileSdk = 36
     defaultConfig {
+        // The phone's own kind of processor only.
+        ndk { abiFilters += "arm64-v8a" }
         applicationId = "com.biskyt.mypodplayer.lab"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 5
+        versionName = "0.5"
     }
     signingConfigs {
         getByName("debug") {
@@ -21,6 +23,10 @@ android {
             keyPassword = "android"
         }
     }
+    // The advert classifier's weights, as the app has them.
+    sourceSets["main"].assets.srcDir("../../../app/src/main/assets")
+    // Not debuggable: Android runs a debuggable app's code and its calls into native code slower, and the lab measures time.
+    buildTypes { getByName("debug") { isDebuggable = false } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -32,6 +38,14 @@ android {
         }
     }
 }
+
+// The app's own decoder, as the app has it now: the lab checks it on the phone before a release.
+val appDecoder = tasks.register<Copy>("appDecoder") {
+    from("../../../app/src/main/java/com/biskyt/mypodplayer/analysis/AudioDecoder.kt")
+    into(layout.buildDirectory.dir("appDecoder/com/biskyt/mypodplayer/analysis"))
+}
+android.sourceSets["main"].kotlin.srcDir(layout.buildDirectory.dir("appDecoder"))
+tasks.named("preBuild") { dependsOn(appDecoder) }
 
 kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 

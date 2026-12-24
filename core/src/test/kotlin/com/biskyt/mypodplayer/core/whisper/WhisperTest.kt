@@ -77,7 +77,97 @@ class RealSpectrumTest {
     }
 }
 
+/**
+ * Whisper's rules for the time marks, written plainly, as in OpenAI's decoder: the reference for [TimestampRules.next].
+ * It changes the logits in place, so that the largest one is the token that keeps to the rules.
+ */
+private object PlainRules {
+    private const val MAX_FIRST_TIME = 50 // 1.0 s
+
+    /**
+     * Changes [logits] in place, so that the most likely token keeps to the rules after [tokens] (the text so far).
+     * This is the rules written plainly: [next] gives the same token with less work, and the tests compare the two.
+     */
+    fun apply(logits: FloatArray, tokens: List<Int>, vocab: Tokens = Tokens.ENGLISH) {
+        for (t in vocab.suppress) if (t < logits.size) logits[t] = Float.NEGATIVE_INFINITY
+        logits[vocab.noTimestamps] = Float.NEGATIVE_INFINITY
+        if (tokens.isEmpty()) {
+            // The first token is a time mark, near the start.
+            for (i in 0 until vocab.firstTime) logits[i] = Float.NEGATIVE_INFINITY
+            for (i in vocab.firstTime + MAX_FIRST_TIME + 1 until logits.size) logits[i] = Float.NEGATIVE_INFINITY
+            return
+        }
+        val last = tokens.last()
+        val beforeLast = tokens.getOrNull(tokens.size - 2)
+        if (vocab.isTime(last)) {
+            if (beforeLast == null || vocab.isTime(beforeLast)) {
+                // A segment ended: text comes next (or the end).
+                for (i in vocab.firstTime until logits.size) logits[i] = Float.NEGATIVE_INFINITY
+            } else {
+                // A segment's text ended with its time: another time mark (the next segment's start) comes next.
+                for (i in 0 until vocab.end) logits[i] = Float.NEGATIVE_INFINITY
+            }
+        }
+        // Time never goes back.
+        val lastTime = tokens.lastOrNull { vocab.isTime(it) }
+        if (lastTime != null) for (i in vocab.firstTime until lastTime) logits[i] = Float.NEGATIVE_INFINITY
+        // When a time mark is more likely, all together, than any one text token, a time mark comes.
+        if (timesWin(logits, vocab.firstTime)) for (i in 0 until vocab.firstTime) logits[i] = Float.NEGATIVE_INFINITY
+    }
+
+    private fun timesWin(logits: FloatArray, firstTime: Int): Boolean {
+        val top = logits.max()
+        if (top == Float.NEGATIVE_INFINITY) return false
+        // Only the time marks need exp(): the best text token is the largest logit before them.
+        var textTop = Float.NEGATIVE_INFINITY
+        for (i in 0 until firstTime) if (logits[i] > textTop) textTop = logits[i]
+        var timeSum = 0.0
+        for (i in firstTime until logits.size) timeSum += kotlin.math.exp((logits[i] - top).toDouble())
+        return timeSum > kotlin.math.exp((textTop - top).toDouble())
+    }
+}
+
 class TimestampRulesTest {
+    /** [TimestampRules.next] must give the token that the plain rules ([PlainRules]) make the largest. */
+    @Test
+    fun theQuickFormGivesTheSameTokenAsThePlainRules() {
+        val random = java.util.Random(7)
+        for (vocab in listOf(Tokens.ENGLISH, Tokens.MULTILINGUAL)) {
+            val time = { vocab.firstTime + random.nextInt(vocab.vocabulary - vocab.firstTime) }
+            val text = { random.nextInt(vocab.end) }
+            val histories = listOf(
+                { emptyList() },
+                { listOf(time()) },
+                { listOf(time(), text()) },
+                { listOf(time(), text(), text()) },
+                { listOf(time(), text(), time()) },
+                { listOf(time(), text(), time(), time()) },
+                { listOf(time(), text(), time(), time(), text()) },
+                { listOf(text()) },
+            )
+            repeat(300) { round ->
+                val tokens: List<Int> = histories[round % histories.size]()
+                // Now and then a time mark, the end or a text token is far the largest, and now and then the values are equal.
+                val logits = FloatArray(vocab.vocabulary) { if (round % 7 == 0) 0f else random.nextGaussian().toFloat() }
+                when (round % 5) {
+                    0 -> logits[time()] += 12f
+                    1 -> logits[vocab.end] += 12f
+                    2 -> logits[text()] += 12f
+                    3 -> for (i in vocab.firstTime until vocab.vocabulary) logits[i] -= 6f
+                }
+                val plain = logits.copyOf().also { PlainRules.apply(it, tokens, vocab) }
+                assertEquals("round $round, after $tokens", best(plain), TimestampRules.next(logits.copyOf(), tokens, vocab))
+            }
+        }
+    }
+
+    @Test
+    fun withNothingAllowedTheQuickFormGivesTheFirstToken() {
+        val vocab = Tokens.ENGLISH
+        val logits = FloatArray(vocab.vocabulary) { Float.NEGATIVE_INFINITY }
+        assertEquals(0, TimestampRules.next(logits, listOf(vocab.firstTime, 300), vocab))
+    }
+
     private fun logits(vararg high: Pair<Int, Float>) =
         FloatArray(Tokens.ENGLISH.vocabulary).also { l -> high.forEach { (i, v) -> l[i] = v } }
 
@@ -86,25 +176,42 @@ class TimestampRulesTest {
     @Test
     fun theFirstTokenIsAnEarlyTimeMark() {
         val l = logits(100 to 9f, Tokens.ENGLISH.firstTime + 10 to 5f, Tokens.ENGLISH.firstTime + 500 to 8f)
-        TimestampRules.apply(l, emptyList())
-        assertEquals(Tokens.ENGLISH.firstTime + 10, best(l))
+        assertEquals(Tokens.ENGLISH.firstTime + 10, TimestampRules.next(l, emptyList()))
     }
 
     @Test
     fun afterTextAndATimeMarkComesAnotherTimeMark() {
         val l = logits(100 to 9f, Tokens.ENGLISH.firstTime + 40 to 5f)
-        TimestampRules.apply(l, listOf(Tokens.ENGLISH.firstTime, 100, Tokens.ENGLISH.firstTime + 40))
-        assertEquals(Tokens.ENGLISH.firstTime + 40, best(l))
+        assertEquals(
+            Tokens.ENGLISH.firstTime + 40,
+            TimestampRules.next(
+                l,
+                listOf(
+                    Tokens.ENGLISH.firstTime,
+                    100,
+                    Tokens.ENGLISH.firstTime + 40
+                )
+            )
+        )
     }
 
     @Test
     fun afterTwoTimeMarksComesTextAndTimeNeverGoesBack() {
         val l = logits(Tokens.ENGLISH.firstTime + 5 to 9f, 100 to 1f)
-        TimestampRules.apply(l, listOf(Tokens.ENGLISH.firstTime, 100, Tokens.ENGLISH.firstTime + 40, Tokens.ENGLISH.firstTime + 40))
-        assertEquals(100, best(l))
+        val closed = listOf(Tokens.ENGLISH.firstTime, 100, Tokens.ENGLISH.firstTime + 40, Tokens.ENGLISH.firstTime + 40)
+        assertEquals(100, TimestampRules.next(l, closed))
         val back = logits(Tokens.ENGLISH.firstTime + 5 to 9f, Tokens.ENGLISH.firstTime + 60 to 1f)
-        TimestampRules.apply(back, listOf(Tokens.ENGLISH.firstTime, 100, Tokens.ENGLISH.firstTime + 40))
-        assertEquals(Tokens.ENGLISH.firstTime + 60, best(back))
+        assertEquals(
+            Tokens.ENGLISH.firstTime + 60,
+            TimestampRules.next(
+                back,
+                listOf(
+                    Tokens.ENGLISH.firstTime,
+                    100,
+                    Tokens.ENGLISH.firstTime + 40
+                )
+            )
+        )
     }
 }
 

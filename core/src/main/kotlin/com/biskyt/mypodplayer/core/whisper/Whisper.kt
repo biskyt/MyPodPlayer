@@ -89,43 +89,55 @@ class Tokens(
 object TimestampRules {
     private const val MAX_FIRST_TIME = 50 // 1.0 s
 
-    /** Changes [logits] in place, so that the most likely token keeps to the rules after [tokens] (the text so far). */
-    fun apply(logits: FloatArray, tokens: List<Int>, vocab: Tokens = Tokens.ENGLISH) {
+    /**
+     * The most likely token after [tokens] (the text so far) that keeps to the rules. It writes minus infinity over
+     * the tokens of [logits] that the model must never give, and reads the others in place: the text values once, and
+     * the time marks that can come twice. An earlier form wrote the rules over all 51,865 values and read them three
+     * times at each step: 0.8 ms a step on the owner's Fold 6, a fifth of the model's own time (the lab's decode
+     * test, 2026-12-24). The tests keep that form as the reference, and compare the two.
+     */
+    fun next(logits: FloatArray, tokens: List<Int>, vocab: Tokens = Tokens.ENGLISH): Int {
         for (t in vocab.suppress) if (t < logits.size) logits[t] = Float.NEGATIVE_INFINITY
         logits[vocab.noTimestamps] = Float.NEGATIVE_INFINITY
-        if (tokens.isEmpty()) {
-            // The first token is a time mark, near the start.
-            for (i in 0 until vocab.firstTime) logits[i] = Float.NEGATIVE_INFINITY
-            for (i in vocab.firstTime + MAX_FIRST_TIME + 1 until logits.size) logits[i] = Float.NEGATIVE_INFINITY
-            return
-        }
-        val last = tokens.last()
-        val beforeLast = tokens.getOrNull(tokens.size - 2)
-        if (vocab.isTime(last)) {
-            if (beforeLast == null || vocab.isTime(beforeLast)) {
-                // A segment ended: text comes next (or the end).
-                for (i in vocab.firstTime until logits.size) logits[i] = Float.NEGATIVE_INFINITY
-            } else {
-                // A segment's text ended with its time: another time mark (the next segment's start) comes next.
-                for (i in 0 until vocab.end) logits[i] = Float.NEGATIVE_INFINITY
-            }
-        }
-        // Time never goes back.
-        val lastTime = tokens.lastOrNull { vocab.isTime(it) }
-        if (lastTime != null) for (i in vocab.firstTime until lastTime) logits[i] = Float.NEGATIVE_INFINITY
-        // When a time mark is more likely, all together, than any one text token, a time mark comes.
-        if (timesWin(logits, vocab.firstTime)) for (i in 0 until vocab.firstTime) logits[i] = Float.NEGATIVE_INFINITY
+        val (textFrom, timeFrom, timeTo) = allowed(tokens, vocab, logits.size)
+        val text = largest(logits, textFrom, vocab.firstTime)
+        val time = largest(logits, timeFrom, timeTo)
+        // Nothing can come: the first token. Only one kind can come: its most likely one.
+        if (text < 0) return maxOf(time, 0)
+        if (time < 0 || logits[time] > logits[text]) return maxOf(time, text)
+        // When a time mark is more likely, all together, than the best text token, a time mark comes.
+        var times = 0.0
+        for (i in timeFrom until timeTo) times += kotlin.math.exp((logits[i] - logits[text]).toDouble())
+        return if (times > 1.0) time else text
     }
 
-    private fun timesWin(logits: FloatArray, firstTime: Int): Boolean {
-        val top = logits.max()
-        if (top == Float.NEGATIVE_INFINITY) return false
-        // Only the time marks need exp(): the best text token is the largest logit before them.
-        var textTop = Float.NEGATIVE_INFINITY
-        for (i in 0 until firstTime) if (logits[i] > textTop) textTop = logits[i]
-        var timeSum = 0.0
-        for (i in firstTime until logits.size) timeSum += kotlin.math.exp((logits[i] - top).toDouble())
-        return timeSum > kotlin.math.exp((textTop - top).toDouble())
+    /**
+     * The tokens that can come after [tokens]: the text tokens from the first number (to before the first time mark),
+     * and the time marks from the second number to before the third. Marks come in pairs and never go back.
+     */
+    private fun allowed(tokens: List<Int>, vocab: Tokens, size: Int): Triple<Int, Int, Int> {
+        // The first token is a time mark, near the start.
+        if (tokens.isEmpty()) return Triple(vocab.firstTime, vocab.firstTime, minOf(size, vocab.firstTime + MAX_FIRST_TIME + 1))
+        val lastIsTime = vocab.isTime(tokens.last())
+        // A segment ended (two marks, or only the first one): text comes next, or the end.
+        val pairClosed = lastIsTime && tokens.getOrNull(tokens.size - 2).let { it == null || vocab.isTime(it) }
+        // A segment's text ended with its time: the next segment's start comes next, so no text but the end.
+        val textFrom = if (lastIsTime && !pairClosed) vocab.end else 0
+        val timeFrom = if (pairClosed) size else tokens.lastOrNull { vocab.isTime(it) } ?: vocab.firstTime
+        return Triple(textFrom, timeFrom, size)
+    }
+
+    /** Where the largest value from [from] to before [to] is (the first of equal ones), or -1 when all are minus infinity. */
+    private fun largest(logits: FloatArray, from: Int, to: Int): Int {
+        var at = -1
+        var top = Float.NEGATIVE_INFINITY
+        for (i in from until to) {
+            if (logits[i] > top) {
+                top = logits[i]
+                at = i
+            }
+        }
+        return at
     }
 }
 
@@ -221,8 +233,7 @@ class Whisper(private val model: WhisperModel, private val text: WhisperText) {
         model.start(LogMel.of(window)).use { decoding ->
             var logits = numbers.prompt.map { decoding.next(it) }.last()
             while (out.size < most) {
-                TimestampRules.apply(logits, out, numbers)
-                val next = argmax(logits)
+                val next = TimestampRules.next(logits, out, numbers)
                 if (next == numbers.end) return out to false
                 out += next
                 if (out.size < most) logits = decoding.next(next)
@@ -266,12 +277,6 @@ class Whisper(private val model: WhisperModel, private val text: WhisperText) {
     private fun repeats(words: String): Boolean {
         val all = words.lowercase().split(' ').filter { it.isNotBlank() }
         return all.size >= MIN_REPEATS && all.toSet().size * 2 < all.size
-    }
-
-    private fun argmax(a: FloatArray): Int {
-        var best = 0
-        for (i in 1 until a.size) if (a[i] > a[best]) best = i
-        return best
     }
 
     private companion object {
