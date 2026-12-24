@@ -2,7 +2,7 @@
 
 ## 1.1.7
 - Advert scans are much faster and use less battery: the app now reads an MP3 file's sound about 12 times as fast.
-- Transcripts on the phone take less time for each word.
+- Transcripts on the phone take a little less time for each word.
 
 ## 1.1.6
 - The app uses less battery while an episode plays, downloads or scans: the lists no longer read the database again each few seconds.
