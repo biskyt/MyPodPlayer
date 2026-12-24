@@ -9,9 +9,12 @@ object LightScan {
     const val EDGE_MS = 5 * 60_000L
     const val PAD_MS = 120_000L
 
-    /** A window of this much with at least [MUSIC_S] seconds of music is a music area. */
+    /**
+     * A window of this much with at least [MUSIC_S] seconds of music is a music area. The limit was 5 s until 1.1.8:
+     * with the thinner music map ([MusicMap.Builder]), some adverts' areas fell under it, and 4 s kept them.
+     */
     private const val WINDOW_MS = 30_000L
-    private const val MUSIC_S = 5
+    private const val MUSIC_S = 4
 
     fun ranges(durationMs: Long, music: MusicMap?, found: List<Segment>): List<LongRange> {
         val wanted = ArrayList<LongRange>()

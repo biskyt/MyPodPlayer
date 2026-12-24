@@ -38,11 +38,11 @@ class ScanModels(private val context: Context) : ModelFiles {
     )
 
     /**
-     * The music map of [file]: YAMNet runs on each window of 0.975 s as the sound decodes at 16 kHz, in one pass, with
-     * one window's buffer.
+     * The music map of [file]: the sound decodes at 16 kHz in one pass into one window's buffer of 0.975 s, and
+     * YAMNet runs on the windows that [MusicMap.Builder] asks for.
      */
     fun music(file: File, durationMs: Long, progress: (Float) -> Unit = {}): MusicMap {
-        val marks = StringBuilder()
+        val marks = MusicMap.Builder()
         Interpreter(file(YAMNET), Interpreter.Options().setNumThreads(THREADS)).use { tflite ->
             val out = Array(1) { FloatArray(tflite.getOutputTensor(0).shape().last()) }
             val input = ByteBuffer.allocateDirect(WINDOW * Float.SIZE_BYTES).order(ByteOrder.nativeOrder())
@@ -52,14 +52,16 @@ class ScanModels(private val context: Context) : ModelFiles {
                     window.put(pcm[i] / SHORT_SCALE)
                     if (window.hasRemaining()) continue
                     window.rewind()
-                    input.rewind()
-                    tflite.run(input, out)
-                    marks.append(mark(out[0]))
-                    progress(marks.length * MusicMap.STEP_MS / durationMs.toFloat())
+                    marks.add {
+                        input.rewind()
+                        tflite.run(input, out)
+                        mark(out[0])
+                    }
+                    progress(marks.size * MusicMap.STEP_MS / durationMs.toFloat())
                 }
             }
         }
-        return MusicMap(marks.toString())
+        return marks.build()
     }
 
     /** 'M' music with speech, 'm' music, 's' speech, '.' neither ([MusicMap]). */
