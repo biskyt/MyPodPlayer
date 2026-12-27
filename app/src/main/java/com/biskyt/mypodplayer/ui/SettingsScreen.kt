@@ -151,11 +151,9 @@ fun SettingsScreen(container: AppContainer) {
                 StepperRow("Skip forward", s.skipForwardSeconds, 5..120, label = {
                     "$it s"
                 }) { v -> update { it.copy(skipForwardSeconds = v) } }
-                SwitchRow(
-                    "Go back ${PAUSE_BACK_MS / 1000} seconds after a pause",
-                    s.backOnPause,
-                    "Also when the headphones come out. Not after a call or a navigation instruction.",
-                ) { on -> update { it.copy(backOnPause = on) } }
+                SwitchRow("Go back ${PAUSE_BACK_MS / 1000} seconds after a pause", s.backOnPause) { on ->
+                    update { it.copy(backOnPause = on) }
+                }
             }
 
             Group("Downloads") {
