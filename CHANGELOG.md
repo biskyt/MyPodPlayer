@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.10
+- The setting "Go back 3 seconds after a pause" has no text under it.
+
 ## 1.1.9
 - Playback goes back 3 seconds only after a pause, not after a navigation instruction, a notification or a call.
 
