@@ -154,7 +154,7 @@ fun SettingsScreen(container: AppContainer) {
                 SwitchRow(
                     "Go back ${PAUSE_BACK_MS / 1000} seconds after a pause",
                     s.backOnPause,
-                    "Also after a call or when the headphones come out.",
+                    "Also when the headphones come out. Not after a call or a navigation instruction.",
                 ) { on -> update { it.copy(backOnPause = on) } }
             }
 

@@ -1,6 +1,8 @@
 package com.biskyt.mypodplayer.player
 
 import android.content.Intent
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
@@ -26,6 +28,23 @@ class PlaybackServiceTest {
         }
     }
 
+    /** The player's steps also run on other threads: runs the main thread until [done], for up to 5 s. */
+    private fun until(done: () -> Boolean) {
+        val end = System.currentTimeMillis() + 5_000
+        while (!done() && System.currentTimeMillis() < end) {
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100))
+            Thread.sleep(20)
+        }
+    }
+
+    /** The service's player with a silent file of 60 s, so that it has a length to seek in. */
+    private fun playerWithSilence(service: PlaybackService): Player = service.session!!.player.also { player ->
+        val file = File.createTempFile("silence", ".wav").apply { writeBytes(silentWav(60)) }
+        player.setMediaItem(MediaItem.fromUri(file.toURI().toString()))
+        player.prepare()
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+    }
+
     /** Samsung's Now Bar needs a tap action on the media card. */
     @Test
     fun theSessionOpensTheApp() = withService { assertNotNull(it.session!!.sessionActivity) }
@@ -33,13 +52,8 @@ class PlaybackServiceTest {
     /** A headset's next and previous buttons skip forward and back (the owner, 2026-12-13), not to another episode. */
     @Test
     fun nextAndPreviousSkip() = withService { service ->
-        val player = service.session!!.player
+        val player = playerWithSilence(service)
         assertTrue(player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT) && player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS))
-        // A silent file of 60 s, so that the player has a length to seek in.
-        val file = File.createTempFile("silence", ".wav").apply { writeBytes(silentWav(60)) }
-        player.setMediaItem(MediaItem.fromUri(file.toURI().toString()))
-        player.prepare()
-        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
         player.seekTo(20_000)
         player.seekToNext()
         assertEquals(50_000L, player.currentPosition)
@@ -54,11 +68,7 @@ class PlaybackServiceTest {
         val app = ApplicationProvider.getApplicationContext<PodApp>()
         fun pausedAt(on: Boolean) = withService { service ->
             kotlinx.coroutines.runBlocking { app.container.settings.update { it.copy(backOnPause = on) } }
-            val player = service.session!!.player
-            val file = File.createTempFile("silence", ".wav").apply { writeBytes(silentWav(60)) }
-            player.setMediaItem(MediaItem.fromUri(file.toURI().toString()))
-            player.prepare()
-            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+            val player = playerWithSilence(service)
             player.seekTo(20_000)
             player.play()
             player.pause()
@@ -66,6 +76,34 @@ class PlaybackServiceTest {
         }
         assertEquals(17_000L, pausedAt(on = true))
         assertEquals(20_000L, pausedAt(on = false))
+    }
+
+    /**
+     * The owner (2026-12-27): a navigation instruction, a notification or a call takes the sound for a short time. The
+     * player waits, then plays on from the same place. Only a pause goes back.
+     */
+    @Test
+    fun aShortInterruptionDoesNotGoBack() {
+        val app = ApplicationProvider.getApplicationContext<PodApp>()
+        withService { service ->
+            val player = playerWithSilence(service)
+            player.seekTo(20_000)
+            player.play()
+            val audio = shadowOf(app.getSystemService(AudioManager::class.java))
+            until { audio.lastAudioFocusRequest != null }
+            // Android has this getter, but not in its public API.
+            val focus = AudioFocusRequest::class.java.getMethod("getOnAudioFocusChangeListener")
+                .invoke(audio.lastAudioFocusRequest.audioFocusRequest) as AudioManager.OnAudioFocusChangeListener
+            listOf(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK).forEach { loss ->
+                focus.onAudioFocusChange(loss)
+                until { player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE }
+                assertEquals(Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS, player.playbackSuppressionReason)
+                assertTrue("${player.currentPosition}", player.currentPosition >= 20_000)
+                focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+                until { player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE }
+                assertEquals(Player.PLAYBACK_SUPPRESSION_REASON_NONE, player.playbackSuppressionReason)
+            }
+        }
     }
 
     /**
@@ -102,16 +140,6 @@ class PlaybackServiceTest {
             }
             player.prepare()
             player.play()
-            val looper = shadowOf(android.os.Looper.getMainLooper())
-
-            // The player's steps read the database on other threads: run the main thread until [done], for up to 5 s.
-            fun until(done: () -> Boolean) {
-                val end = System.currentTimeMillis() + 5_000
-                while (!done() && System.currentTimeMillis() < end) {
-                    looper.idleFor(java.time.Duration.ofMillis(100))
-                    Thread.sleep(20)
-                }
-            }
             until { c.queue.isPlaying(ids[0]) }
             assertEquals(ids[0].toString(), player.currentMediaItem?.mediaId)
 

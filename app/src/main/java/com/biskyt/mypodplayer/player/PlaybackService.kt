@@ -72,7 +72,9 @@ data class Removed(val id: Long, val next: Long?)
 
 /**
  * True for a pause after which the player goes back a little (Settings › Go back 3 seconds after a pause): the user's
- * pause, a call or another app (audio focus), or headphones that come out. Not the end of an episode.
+ * pause, another app that starts to play (audio focus), or headphones that come out. Not the end of an episode. A
+ * navigation instruction, a notification or a call is not a pause: the player waits and plays on by itself, with
+ * playWhenReady still true, so it never comes here (the owner, 2026-12-27).
  */
 fun goesBackAfter(pauseReason: Int) = when (pauseReason) {
     Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
@@ -137,11 +139,6 @@ class PlaybackService : MediaLibraryService() {
             // Before onIsPlayingChanged, so that the saved place is the one after the move back.
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady && goesBackAfter(reason)) backAfterPause()
-            }
-
-            // A call, or another app that plays for a short time: the player waits with playWhenReady still true.
-            override fun onPlaybackSuppressionReasonChanged(reason: Int) {
-                if (reason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS) backAfterPause()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
