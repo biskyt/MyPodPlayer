@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.9
+- Playback goes back 3 seconds only after a pause, not after a navigation instruction, a notification or a call.
+
 ## 1.1.8
 - Light and full scans are faster and use less battery: the search for music now does half the work.
 - A light scan reads a little more of an episode round its music, so it finds some adverts that it missed before.
