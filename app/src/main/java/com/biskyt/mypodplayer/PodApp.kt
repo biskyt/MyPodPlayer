@@ -1,11 +1,15 @@
 package com.biskyt.mypodplayer
 
 import android.app.Application
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 
 open class PodApp : Application() {
     lateinit var container: AppContainer
         private set
+
+    /** The container, for work that Android can start before [onCreate] (`ArtProvider`). */
+    val ready = CompletableDeferred<AppContainer>()
 
     /** Tests give an in-memory database. */
     protected open fun makeContainer() = AppContainer(this)
@@ -13,6 +17,7 @@ open class PodApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = makeContainer()
+        ready.complete(container)
         startDailyCheck()
     }
 

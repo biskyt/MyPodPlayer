@@ -2,6 +2,7 @@ package com.biskyt.mypodplayer.player
 
 import androidx.test.core.app.ApplicationProvider
 import com.biskyt.mypodplayer.PodApp
+import com.biskyt.mypodplayer.core.queue.PlayOrder
 import com.biskyt.mypodplayer.data.EpisodeEntity
 import com.biskyt.mypodplayer.data.ShowEntity
 import kotlinx.coroutines.runBlocking
@@ -36,7 +37,12 @@ class CarLibraryTest {
         c.db.queue().replaceIds(listOf(b2, a1, b1))
         val library = CarLibrary(c)
 
-        assertEquals(listOf("Up next", "Podcasts"), library.children(CarLibrary.ROOT).map { it.mediaMetadata.title.toString() })
+        assertEquals(
+            listOf("Up next", "Podcasts", "Downloaded"),
+            library.children(CarLibrary.ROOT).map {
+                it.mediaMetadata.title.toString()
+            }
+        )
         val upNext = library.children(CarLibrary.UP_NEXT)
         assertEquals(listOf(a1.toString(), b1.toString()), upNext.map { it.mediaId })
         assertTrue(upNext.all { it.mediaMetadata.isPlayable == true })
@@ -63,5 +69,36 @@ class CarLibraryTest {
         assertEquals(a1, library.search("A1"))
         // The system's recent list, to resume play: the top of Up next when nothing played yet.
         assertEquals(listOf(a1.toString()), library.children(CarLibrary.RECENT).map { it.mediaId })
+    }
+
+    /** Downloaded is the phone's filter: only podcasts with unplayed downloads, each with only those, in the podcast's order. */
+    @Test
+    fun theCarFiltersTheDownloadsAndFollowsEachPodcastsOrder() = runBlocking {
+        val old = c.db.shows().insert(
+            ShowEntity(feedUrl = "https://b.example/rss", title = "Bread Talk", playOrder = PlayOrder.OLDEST_FIRST),
+        )
+        val new = c.db.shows().insert(ShowEntity(feedUrl = "https://a.example/rss", title = "Apple Hour"))
+        val none = c.db.shows().insert(ShowEntity(feedUrl = "https://c.example/rss", title = "Cake"))
+        suspend fun add(show: Long, vararg guids: String) = c.db.episodes().insertAll(
+            guids.mapIndexed { i, g ->
+                EpisodeEntity(showId = show, guid = g, title = g, audioUrl = "https://x.example/$g.mp3", publishedAt = i + 1L)
+            },
+        )
+        val b = add(old, "b1", "b2", "b3")
+        val a = add(new, "a1", "a2", "a3")
+        val played = add(none, "c1")
+        (b.take(2) + a.take(2) + played).forEach { c.db.episodes().setDownloaded(it, 1, "/x/$it.mp3") }
+        c.db.episodes().setPlayedAll(played, true, 1)
+        val library = CarLibrary(c)
+        suspend fun titles(id: String) = library.children(id).map { it.mediaMetadata.title.toString() }
+
+        val filtered = library.children(CarLibrary.DOWNLOADED)
+        assertEquals(listOf("Apple Hour", "Bread Talk"), filtered.map { it.mediaMetadata.title.toString() })
+        assertEquals(listOf("a2", "a1"), titles(filtered[0].mediaId))
+        assertEquals(listOf("b1", "b2"), titles(filtered[1].mediaId))
+        assertEquals(filtered[1].mediaId, library.item(filtered[1].mediaId)!!.mediaId)
+        // With no filter: every unplayed episode, in the same order as on the phone.
+        assertEquals(listOf("a3", "a2", "a1"), titles("${CarLibrary.SHOW}$new"))
+        assertEquals(listOf("b1", "b2", "b3"), titles("${CarLibrary.SHOW}$old"))
     }
 }

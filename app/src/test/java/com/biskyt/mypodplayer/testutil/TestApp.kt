@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 /** The app with an in-memory database, and WorkManager's test version (work runs only when a test says so). */
 class TestApp : PodApp() {
     override fun makeContainer(): AppContainer {
+        lookUpNioClasses()
         WorkManagerTestInitHelper.initializeTestWorkManager(
             this,
             Configuration.Builder().setExecutor(SynchronousExecutor()).build(),

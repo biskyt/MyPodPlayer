@@ -32,6 +32,8 @@ class IndexTest {
         // Each poster's count on Podcasts, and the stored bytes on Up next.
         assertNoScanOfEveryEpisode(Reads.DOWNLOADED_COUNTS)
         assertNoScanOfEveryEpisode(Reads.STORED_BYTES)
+        // Android Auto's Downloaded tab.
+        assertNoScanOfEveryEpisode(Reads.SHOWS_WITH_DOWNLOADS)
         // When the app opens: the downloads outside Up next, and the files to keep.
         assertNoScanOfEveryEpisode(Reads.DOWNLOADS_NOT_QUEUED)
         assertNoScanOfEveryEpisode(Reads.SHOWS_TO_QUEUE)

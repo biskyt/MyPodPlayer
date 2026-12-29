@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+- Android Auto has a Downloaded tab: only the podcasts with downloads, each with only its downloaded episodes.
+- In the car, a podcast's episodes are in the same order as on the phone.
+- Pictures show faster in Android Auto: they come from the phone.
+
 ## 1.1.10
 - The setting "Go back 3 seconds after a pause" has no text under it.
 

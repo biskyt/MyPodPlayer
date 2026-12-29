@@ -78,6 +78,13 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/shared_files" />
         </provider>
+        <!-- The pictures for Android Auto and the player's notification, from those kept on the phone. Exported, so that
+             Android Auto can read them. It gives only the pictures of the user's podcasts (ArtProvider). -->
+        <provider
+            android:name=".player.ArtProvider"
+            android:authorities="${applicationId}.art"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
         <!-- WorkManager's foreground service: downloads are dataSync, and scans mediaProcessing on Android 15 and later. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

@@ -468,11 +468,11 @@ class PlaybackService : MediaLibraryService() {
         private fun nothing() = MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0)
 
         /** An episode as the player, the notification and Android Auto describe it. */
-        fun episodeMetadata(episode: EpisodeEntity, show: ShowEntity?): MediaMetadata.Builder = MediaMetadata.Builder()
+        fun episodeMetadata(context: Context, episode: EpisodeEntity, show: ShowEntity?): MediaMetadata.Builder = MediaMetadata.Builder()
             .setTitle(episode.title)
             .setArtist(show?.title)
             .setAlbumTitle(show?.title)
-            .setArtworkUri((episode.imageUrl ?: show?.imageUrl)?.toUri())
+            .setArtworkUri(ArtProvider.uriOf(context, episode, show))
             .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
 
         /**
@@ -492,7 +492,7 @@ class PlaybackService : MediaLibraryService() {
             val show = c.db.shows().get(episode.showId)
             val file = episode.filePath?.let(::File)?.takeIf { episode.download == DownloadState.DONE && it.exists() }
             val uri = file?.let(Uri::fromFile) ?: episode.audioUrl.toUri()
-            val metadata = episodeMetadata(episode, show).build()
+            val metadata = episodeMetadata(c.context, episode, show).build()
             val item = MediaItem.Builder().setMediaId(episodeId.toString()).setUri(uri).setMediaMetadata(metadata).build()
             return MediaSession.MediaItemsWithStartPosition(listOf(item), 0, episode.positionMs)
         }
