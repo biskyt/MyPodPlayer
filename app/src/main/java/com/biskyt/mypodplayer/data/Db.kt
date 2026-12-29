@@ -203,6 +203,7 @@ internal object Reads {
     private const val HAS_DOWNLOAD = "download IN ('QUEUED', 'RUNNING', 'DONE')"
 
     const val DOWNLOADED_COUNTS = "SELECT showId, COUNT(*) AS n FROM episode WHERE download = 'DONE' GROUP BY showId"
+    const val SHOWS_WITH_DOWNLOADS = "SELECT DISTINCT showId FROM episode WHERE download = 'DONE' AND played = 0"
     const val STORED_BYTES = "SELECT COALESCE(SUM(downloadedBytes), 0) FROM episode WHERE download = 'DONE'"
     const val DOWNLOADS_NOT_QUEUED = "SELECT id FROM episode WHERE $HAS_DOWNLOAD AND id NOT IN (SELECT episodeId FROM queue)"
     const val SHOWS_TO_QUEUE =
@@ -368,6 +369,14 @@ interface EpisodeDao {
     /** A show's newest unplayed episodes, for Android Auto's lists. */
     @Query("SELECT * FROM episode WHERE showId = :showId AND played = 0 ORDER BY publishedAt DESC LIMIT :limit")
     suspend fun newestUnplayed(showId: Long, limit: Int): List<EpisodeEntity>
+
+    /** The same for a show that plays its oldest episodes first. */
+    @Query("SELECT * FROM episode WHERE showId = :showId AND played = 0 ORDER BY publishedAt LIMIT :limit")
+    suspend fun oldestUnplayed(showId: Long, limit: Int): List<EpisodeEntity>
+
+    /** The shows with an unplayed download, for Android Auto's Downloaded tab. */
+    @Query(Reads.SHOWS_WITH_DOWNLOADS)
+    suspend fun showsWithDownloads(): List<Long>
 
     @Query("SELECT * FROM episode WHERE id = :id")
     fun observe(id: Long): Flow<EpisodeEntity?>
